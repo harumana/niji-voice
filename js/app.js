@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 174;
+const APP_BUILD = 175;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -456,6 +456,40 @@ const personal = Object.assign(
 if (!personal.nicknamesByEmail || typeof personal.nicknamesByEmail !== 'object') personal.nicknamesByEmail = {};
 
 const currentUserEmail = () => String(drive?.hint || personal.lastEmail || '').trim().toLowerCase();
+
+/* 즐겨찾기·재생목록은 기기가 아니라 구글 계정 기준 — 드라이브 개인 파일에도 함께 남긴다 */
+let personalPushTimer = null;
+function pushPersonalToCloud(force = false) {
+  clearTimeout(personalPushTimer);
+  const run = () => {
+    if (!priv || !(drive?.connected || drive?.token)) return;
+    try { priv.setPersonal({ favorites: personal.favorites, playlists: personal.playlists }); } catch {}
+  };
+  if (force) run();
+  else personalPushTimer = setTimeout(run, 800);
+}
+
+function savePersonal(force = false) {
+  saveJSON(PERSONAL_KEY, personal);
+  pushPersonalToCloud(force);
+}
+
+/** 드라이브에 남아 있던 이 계정의 즐겨찾기·재생목록을 화면 상태로 가져온다 */
+function applyPersonalFromCloud() {
+  if (!priv) return false;
+  const p = priv.personalOf?.();
+  if (!p) return false;
+  const hasCloud = (p.personalAt || '') || Object.keys(p.favorites || {}).length || (p.playlists || []).length;
+  if (!hasCloud) {
+    // 이 계정으로 처음 — 지금 기기에 있는 것을 계정 쪽으로 올려 둔다
+    pushPersonalToCloud(true);
+    return false;
+  }
+  personal.favorites = { ...(p.favorites || {}) };
+  personal.playlists = (p.playlists || []).map((x) => ({ ...x, fileIds: [...x.fileIds] }));
+  saveJSON(PERSONAL_KEY, personal);
+  return true;
+}
 let notesFilter = 'all';
 const isMemoPrivate = () => localStorage.getItem('niji.memoPrivate') === '1';
 const setMemoPrivate = (v) => { try { localStorage.setItem('niji.memoPrivate', v ? '1' : '0'); } catch {} };
@@ -502,7 +536,7 @@ function syncProfileFromGoogle() {
       shared.setProfile(email, chosen).catch(() => {});
     }
   }
-  saveJSON(PERSONAL_KEY, personal);
+  savePersonal();
   renderHeader();
 }
 
@@ -749,6 +783,7 @@ async function syncQuietly() {
     await loadTree();
     if (shared?.load) { await shared.load(); syncProfileFromGoogle(); }
     try { await priv.load(); } catch {}
+    applyPersonalFromCloud();
     lastMetaRefresh = Date.now();
     saveMetaCache(shared?.data);
     await mergeOfflineIntoLibrary();
@@ -1249,7 +1284,7 @@ function isFav(id) { return !!personal.favorites[id]; }
 function setFav(id, on) {
   if (on) personal.favorites[id] = true;
   else delete personal.favorites[id];
-  saveJSON(PERSONAL_KEY, personal);
+  savePersonal();
 }
 
 function isNewNote(n) {
@@ -2611,7 +2646,7 @@ function isFavLiver(name) { return (personal.favLivers || []).includes(name); }
 function setFavLiver(name, on) {
   const list = (personal.favLivers || []).filter((n) => n !== name);
   personal.favLivers = on ? [name, ...list] : list;
-  saveJSON(PERSONAL_KEY, personal);
+  savePersonal();
 }
 
 /** the pinned livers, shown above everything else in the collection */
@@ -2935,7 +2970,7 @@ function openLiverSheet() {
     const t = e.target.closest('[data-act="liver-tab"]');
     if (t) {
       state.liverSheetTab = t.dataset.tab;
-      saveJSON(PERSONAL_KEY, personal);
+      savePersonal();
       body.querySelectorAll('[data-act="liver-tab"]').forEach((b) => b.classList.toggle('is-on', b === t));
       const list = body.querySelector('#liverSheetList');
       if (list) list.innerHTML = listHTML(state.liverSheetTab);
@@ -2955,7 +2990,7 @@ function openLiverSheet() {
     const so = e.target.closest('[data-act="liver-sort"]');
     if (so) {
       personal.liverSort = personal.liverSort === 'new' ? 'old' : 'new';
-      saveJSON(PERSONAL_KEY, personal);
+      savePersonal();
       openLiverSheet();   // 정렬을 바꿔 다시 그린다
       return;
     }
@@ -2963,7 +2998,7 @@ function openLiverSheet() {
     if (!b) return;
     state.collectionLiver = b.dataset.liver;
     personal.lastLiver = state.collectionLiver;
-    saveJSON(PERSONAL_KEY, personal);
+    savePersonal();
     state.folderMode = 'collection';
     state.openSeries = null;
     closeSheet();
@@ -3555,7 +3590,7 @@ function playFile(file, { list = null, startAt = 0 } = {}) {
   let idx = queue.findIndex((f) => f.id === file.id);
   if (idx < 0) { queue.unshift(file); idx = 0; }
   personal.lastFileId = file.id;
-  saveJSON(PERSONAL_KEY, personal);
+  savePersonal();
   player.playFiles(queue, idx, { startAt });
 }
 
@@ -4037,7 +4072,7 @@ function openSettings() {
     // 목록 새로고침 스위치는 누르는 즉시 저장한다 — 저장 버튼을 안 눌러 되돌아가던 문제
     if (e.target.id !== 'setAutoSync') return;
     personal.autoSync = !!e.target.checked;
-    saveJSON(PERSONAL_KEY, personal);
+    savePersonal();
     toast(personal.autoSync ? '열 때 목록을 새로 받아요' : '저장해 둔 목록을 그대로 써요');
   });
 
@@ -4186,7 +4221,7 @@ async function saveSettingsFromUI() {
     clearChangeState(settings.rootId);
   }
   const autoEl = $('#setAutoSync');
-  if (autoEl) { personal.autoSync = !!autoEl.checked; saveJSON(PERSONAL_KEY, personal); }
+  if (autoEl) { personal.autoSync = !!autoEl.checked; savePersonal(); }
   saveJSON(SETTINGS_KEY, settings);
   drive.setClientId(clientId);
   toast('저장했어요');
@@ -4253,7 +4288,7 @@ function openNickname() {
         shared.setProfile(email, personal.nickname).catch(() => {});
       }
     }
-    saveJSON(PERSONAL_KEY, personal);
+    savePersonal();
     renderHeader();
     renderList();
     closeSheet();
@@ -4439,7 +4474,7 @@ function jumpToFilter({ tag = '', liver = '' } = {}) {
   if (liver) {
     state.collectionLiver = liver;
     personal.lastLiver = liver;
-    saveJSON(PERSONAL_KEY, personal);
+    savePersonal();
   }
   state.openSeries = null;
   state.filterBarOpen = false;
@@ -4884,7 +4919,7 @@ function bindPanelDrag(body) {
     drag.classList.remove('is-dragging');
     panel.classList.remove('is-live-drag');
     personal.panelH = Math.round(panel.getBoundingClientRect().height);
-    saveJSON(PERSONAL_KEY, personal);
+    savePersonal();
     panel.style.height = `${clamp(personal.panelH, minH, maxH())}px`;
     queueMiniSync();
   };
@@ -4896,7 +4931,7 @@ function bindPanelDrag(body) {
     const full = maxH();
     const now = panel.getBoundingClientRect().height;
     personal.panelH = now > full * 0.6 ? minH : full;
-    saveJSON(PERSONAL_KEY, personal);
+    savePersonal();
     panel.style.height = `${clamp(personal.panelH, minH, full)}px`;
     queueMiniSync();
   });
@@ -5299,7 +5334,7 @@ function openNowPlaying() {
       const step = act === 'np-font-up' ? 0.1 : -0.1;
       const next = Math.round(Math.max(0.6, Math.min(2, cur + step)) * 100) / 100;
       personal.lyricScale = next;
-      saveJSON(PERSONAL_KEY, personal);
+      savePersonal();
       const host = $('#sheetLyrics');
       if (host) host.style.setProperty('--lrc-scale', String(next));
       toast(`자막 크기 ${Math.round(next * 100)}%`);
@@ -5673,7 +5708,7 @@ function openSortSheet() {
     const key = b.dataset.sort;
     if (collection) {
       personal.seriesSort = ['name', 'count', 'recent'].includes(key) ? key : 'recent';
-      saveJSON(PERSONAL_KEY, personal);
+      savePersonal();
     } else {
       state.sort = key === 'name' ? 'name' : 'recent';
     }
@@ -5729,7 +5764,7 @@ function openPlaylistPicker(fileIds) {
       if (!pl) return;
       let added = 0;
       for (const id of ids) if (!pl.fileIds.includes(id)) { pl.fileIds.push(id); added += 1; }
-      saveJSON(PERSONAL_KEY, personal);
+      savePersonal();
       toast(`${pl.name}에 ${added}개를 담았어요`);
       closeSheet();
       renderList();
@@ -5738,7 +5773,7 @@ function openPlaylistPicker(fileIds) {
       const name = ($('#plName')?.value || '').trim();
       if (!name) { toast('이름을 입력해 주세요.', { err: true }); return; }
       personal.playlists.push({ id: 'pl_' + Date.now().toString(36), name, fileIds: [...new Set(ids)] });
-      saveJSON(PERSONAL_KEY, personal);
+      savePersonal();
       toast(`“${name}” 재생목록을 만들었어요`);
       closeSheet();
       renderList();
@@ -5824,7 +5859,7 @@ function removeFromPlaylist(fileId) {
   const pl = personal.playlists.find((p) => p.id === state.openPlaylistId);
   if (!pl) return;
   pl.fileIds = pl.fileIds.filter((id) => id !== fileId);
-  saveJSON(PERSONAL_KEY, personal);
+  savePersonal();
   closeAllSheets();
   renderList();
   toast('재생목록에서 뺐어요');
@@ -6261,7 +6296,7 @@ async function onListClick(e) {
     if (!name) return;
     state.collectionLiver = name;
     personal.lastLiver = name;
-    saveJSON(PERSONAL_KEY, personal);
+    savePersonal();
     state.folderMode = 'collection';
     state.openSeries = null;
     renderList();
@@ -6294,7 +6329,7 @@ async function onListClick(e) {
   if (act === 'theme-view') {
     state.themeCompact = action.dataset.compact === '1';
     personal.themeCompact = state.themeCompact;
-    saveJSON(PERSONAL_KEY, personal);
+    savePersonal();
     renderList();
     return;
   }
@@ -6379,7 +6414,7 @@ async function onListClick(e) {
   }
   if (act === 'mark-seen') {
     personal.notesSeenAt = Date.now();
-    saveJSON(PERSONAL_KEY, personal);
+    savePersonal();
     renderTabs(); renderList(); return;
   }
   if (act === 'memo-jump') {
@@ -6444,7 +6479,7 @@ async function onListClick(e) {
     const name = prompt('새 재생목록 이름');
     if (!name?.trim()) return;
     personal.playlists.push({ id: 'pl_' + Date.now().toString(36), name: name.trim(), fileIds: [] });
-    saveJSON(PERSONAL_KEY, personal);
+    savePersonal();
     renderList();
     return;
   }
@@ -6488,7 +6523,7 @@ async function onListClick(e) {
     const pl = personal.playlists.find((p) => p.id === state.openPlaylistId);
     if (!pl || !confirm(`“${pl.name}” 재생목록을 삭제할까요?`)) return;
     personal.playlists = personal.playlists.filter((p) => p.id !== pl.id);
-    saveJSON(PERSONAL_KEY, personal);
+    savePersonal();
     state.openPlaylistId = null;
     renderList();
     return;
@@ -6808,7 +6843,7 @@ function restoreLast() {
     player.setRepeat(sess.repeat || 'off');
     player.rate = sess.rate || 1;
     personal.lastFileId = files[idx].id;
-    saveJSON(PERSONAL_KEY, personal);
+    savePersonal();
     player.load(files[idx], { startAt: Number(sess.time) || 0, autoplay: false })
       .then(() => {
         player.emit();

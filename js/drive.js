@@ -835,13 +835,26 @@ export class SharedMeta {
 export const PRIVATE_META_NAME = '_niji_voice_private.json';
 
 function emptyPrivate() {
-  return { version: 1, updatedAt: '', notes: {} };
+  return { version: 1, updatedAt: '', notes: {}, favorites: {}, playlists: [], personalAt: '' };
 }
 
 function normalizePrivate(raw) {
   const out = emptyPrivate();
   if (!raw || typeof raw !== 'object') return out;
   out.updatedAt = raw.updatedAt || '';
+  out.personalAt = raw.personalAt || '';
+  if (raw.favorites && typeof raw.favorites === 'object') {
+    for (const [k, v] of Object.entries(raw.favorites)) if (v) out.favorites[String(k)] = true;
+  }
+  if (Array.isArray(raw.playlists)) {
+    out.playlists = raw.playlists
+      .filter((p) => p && typeof p === 'object' && p.id)
+      .map((p) => ({
+        id: String(p.id),
+        name: String(p.name || '재생목록').slice(0, 40),
+        fileIds: Array.isArray(p.fileIds) ? [...new Set(p.fileIds.filter(Boolean).map(String))] : [],
+      }));
+  }
   if (raw.notes && typeof raw.notes === 'object') {
     for (const [k, v] of Object.entries(raw.notes)) {
       if (!Array.isArray(v)) continue;
@@ -905,6 +918,17 @@ export class PrivateNotes {
 
   mergeWith(remote) {
     const out = normalizePrivate(remote);
+    // 즐겨찾기·재생목록은 구글 계정 기준 — 더 최근에 고친 쪽을 통째로 쓴다
+    const mine = this.data.personalAt || '';
+    if (mine && mine >= (out.personalAt || '')) {
+      out.favorites = { ...this.data.favorites };
+      out.playlists = this.data.playlists.map((p) => ({ id: p.id, name: p.name, fileIds: [...p.fileIds] }));
+      out.personalAt = mine;
+    } else {
+      this.data.favorites = { ...out.favorites };
+      this.data.playlists = out.playlists.map((p) => ({ id: p.id, name: p.name, fileIds: [...p.fileIds] }));
+      this.data.personalAt = out.personalAt || '';
+    }
     for (const [fileId, notes] of Object.entries(this.data.notes)) {
       const byId = new Map((out.notes[fileId] || []).map((n) => [n.id, n]));
       for (const n of notes) if (!byId.has(n.id)) byId.set(n.id, n);
@@ -948,6 +972,30 @@ export class PrivateNotes {
     const prev = this._saving || Promise.resolve();
     this._saving = prev.then(() => this.flush()).catch(() => {});
     return this._saving;
+  }
+
+  /** 이 계정의 즐겨찾기·재생목록 (드라이브 개인 파일에 함께 보관) */
+  personalOf() {
+    return {
+      favorites: { ...(this.data.favorites || {}) },
+      playlists: (this.data.playlists || []).map((p) => ({ ...p, fileIds: [...p.fileIds] })),
+      personalAt: this.data.personalAt || '',
+    };
+  }
+
+  setPersonal({ favorites, playlists } = {}) {
+    const favs = {};
+    for (const [k, v] of Object.entries(favorites || {})) if (v) favs[String(k)] = true;
+    const lists = (playlists || []).map((p) => ({
+      id: String(p.id),
+      name: String(p.name || '재생목록').slice(0, 40),
+      fileIds: [...new Set((p.fileIds || []).filter(Boolean).map(String))],
+    }));
+    return this.commit((d) => {
+      d.favorites = favs;
+      d.playlists = lists;
+      d.personalAt = new Date().toISOString();
+    });
   }
 
   notesOf(fileId) {
