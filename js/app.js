@@ -1108,12 +1108,58 @@ function skipFolderFilter(name) {
   return /^00[ _\-]/.test(name) || /원본\s*백업/.test(name);
 }
 
-async function refreshOfflineIds() {
-  offlineIds.clear();
+const OFFLINE_MIRROR_KEY = 'niji.offlineIds';
+let offlineWarned = false;
+let persistAsked = false;
+
+/** 저장 공간을 지우지 않도록 브라우저에 요청한다 — 거절되면 한 번만 알린다 */
+async function askPersist() {
   try {
-    const ks = await db.keys('audio');
+    if (!navigator.storage?.persist) return true;
+    if (navigator.storage.persisted && await navigator.storage.persisted()) return true;
+    const ok = await navigator.storage.persist();
+    if (!ok && !persistAsked) {
+      persistAsked = true;
+      toast('브라우저가 오프라인 파일을 정리할 수 있는 상태예요 — 사라지면 다시 저장해 주세요.', { ms: 5200 });
+    }
+    return ok;
+  } catch { return false; }
+}
+
+function isQuotaError(e) {
+  const n = String(e?.name || '');
+  return n === 'QuotaExceededError' || n === 'NS_ERROR_DOM_QUOTA_REACHED' || /quota/i.test(String(e?.message || ''));
+}
+
+function saveOfflineMirror() {
+  try { localStorage.setItem(OFFLINE_MIRROR_KEY, JSON.stringify([...offlineIds])); } catch {}
+}
+function loadOfflineMirror() {
+  try {
+    const a = JSON.parse(localStorage.getItem(OFFLINE_MIRROR_KEY) || '[]');
+    return Array.isArray(a) ? a.filter((x) => typeof x === 'string') : [];
+  } catch { return []; }
+}
+
+async function refreshOfflineIds() {
+  let ks = null;
+  for (let i = 0; i < 3 && !ks; i += 1) {
+    try { ks = await db.keys('audio'); } catch { await new Promise((r) => setTimeout(r, 250 * (i + 1))); }
+  }
+  if (ks) {
+    offlineIds.clear();
     for (const k of ks) offlineIds.add(k);
-  } catch {}
+    saveOfflineMirror();
+    offlineWarned = false;
+    return;
+  }
+  // 목록을 못 읽었을 뿐 저장된 파일은 그대로 있다 — 마지막으로 성공한 목록을 보여 주고 다시 시도한다
+  if (!offlineIds.size) for (const k of loadOfflineMirror()) offlineIds.add(k);
+  if (!offlineWarned) {
+    offlineWarned = true;
+    toast('오프라인 목록을 읽지 못했어요 — 저장된 파일은 그대로 있어요', { err: true, ms: 5000 });
+  }
+  setTimeout(() => { refreshOfflineIds().catch(() => {}); }, 4000);
 }
 
 /** 오프라인 기록에 남겨 둘 목록 정보 — 드라이브 없이도 목록을 그릴 수 있게 */
@@ -2492,9 +2538,11 @@ async function offlineMany(files) {
   const todo = files.filter((f) => !offlineIds.has(f.id));
   if (!todo.length) { toast('이미 모두 오프라인에 저장되어 있어요'); return; }
   if (!drive.connected) { toast('먼저 Google Drive에 연결해 주세요.', { err: true }); return; }
-  if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
+  await askPersist();
   const t = toastProgress(`오프라인 저장 0/${todo.length}`);
   let ok = 0;
+  let fail = 0;
+  let quota = false;
   for (const f of todo) {
     try {
       const buf = await drive.download(f.id);
@@ -2505,11 +2553,19 @@ async function offlineMany(files) {
       });
       offlineIds.add(f.id);
       ok += 1;
-    } catch {}
+    } catch (e) {
+      fail += 1;
+      if (isQuotaError(e)) quota = true;
+    }
     t.update({ received: ok, total: todo.length });
   }
   t.done();
-  toast(`${ok}개를 오프라인에 저장했어요`);
+  saveOfflineMirror();
+  if (fail) {
+    toast(`${ok}개 저장 · ${fail}개 실패${quota ? ' (저장 공간이 모자라요)' : ''}`, { err: true, ms: 5000 });
+  } else {
+    toast(`${ok}개를 오프라인에 저장했어요`);
+  }
   renderList();
 }
 
@@ -3475,7 +3531,15 @@ function openSettings() {
     }
     if (act === 'clear-offline') {
       if (!confirm('오프라인 저장한 보이스를 모두 지울까요?')) return;
-      db.clear('audio').then(() => { offlineIds.clear(); toast('오프라인 저장을 비웠어요'); renderList(); closeSheet(); });
+      db.clear('audio')
+        .then(() => {
+          offlineIds.clear();
+          saveOfflineMirror();
+          toast('오프라인 저장을 비웠어요');
+          renderList();
+          closeSheet();
+        })
+        .catch((e) => toast(`비우지 못했어요: ${e?.message || e}`, { err: true }));
     }
     if (act === 'clear-index') {
       if (!confirm('자막·커버 캐시를 지울까요? 다시 만들 수 있어요.')) return;
@@ -5137,25 +5201,28 @@ async function toggleOffline(file) {
     if (!confirm('이 보이스의 오프라인 저장을 지울까요?')) return;
     await db.del('audio', file.id);
     offlineIds.delete(file.id);
+    saveOfflineMirror();
     toast('오프라인 저장을 지웠어요');
     renderList();
     return;
   }
   try {
-    if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
+    await askPersist();
     const t = toastProgress(`${displayName(file.name)} 저장 중`);
     const buf = await drive.download(file.id, { onProgress: t.update });
     t.done();
     await db.put('audio', file.id, {
       fileId: file.id, name: file.name, size: buf.byteLength,
       blob: new Blob([buf], { type: 'audio/mpeg' }), savedAt: Date.now(),
+      meta: offlineMetaOf(file),
     });
     await loadParsed(file).catch(() => {});
     offlineIds.add(file.id);
+    saveOfflineMirror();
     toast('오프라인 저장 완료 — 네트워크 없이 재생돼요');
     renderList();
   } catch (e) {
-    toast(e?.message || '저장하지 못했어요.', { err: true });
+    toast(isQuotaError(e) ? '저장 공간이 모자라 저장하지 못했어요 — 오프라인 파일을 정리해 주세요.' : (e?.message || '저장하지 못했어요.'), { err: true });
   }
 }
 

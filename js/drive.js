@@ -516,7 +516,7 @@ export function normalizeMeta(raw) {
     if (raw.notes && typeof raw.notes === 'object') {
       for (const [k, v] of Object.entries(raw.notes)) {
         if (!Array.isArray(v)) continue;
-        m.notes[k] = v.filter((n) => n && typeof n.text === 'string').map((n) => {
+        m.notes[k] = v.filter((n) => n && typeof n.text === 'string' && n.isPrivate !== true).map((n) => {
           const item = {
             id: noteId(n),
             author: String(n.author || '익명').slice(0, 30),
@@ -734,6 +734,8 @@ export class SharedMeta {
   notesOf(fileId) { return (this.data.notes[fileId] || []).slice().sort((a, b) => (a.t ?? 0) - (b.t ?? 0)); }
 
   async addNote(fileId, { author, authorEmail = '', text, t }) {
+    // 공용 메타에는 '나만 보기' 메모가 절대 들어가지 않는다 (그쪽은 PrivateNotes가 따로 보관)
+    if (arguments[1] && arguments[1].isPrivate === true) return null;
     const note = {
       id: 'n_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
       author: String(author || '익명').slice(0, 30),
@@ -949,7 +951,10 @@ export class PrivateNotes {
   }
 
   notesOf(fileId) {
-    return (this.data.notes[fileId] || []).map((n) => ({ ...n, isPrivate: true })).sort((a, b) => (a.t ?? 0) - (b.t ?? 0));
+    // 한 파일의 '나만 보기' 메모만 골라 읽을 수 있도록 fileId를 항목에도 붙여 돌려준다
+    return (this.data.notes[fileId] || [])
+      .map((n) => ({ ...n, fileId, isPrivate: true }))
+      .sort((a, b) => (a.t ?? 0) - (b.t ?? 0));
   }
 
   allNotes() {
