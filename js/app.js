@@ -2129,7 +2129,7 @@ function memoCardHTML(n) {
 function renderNotes() {
   const area = $('#listArea');
   const allRows = combinedAllNotes().map((n) => ({ ...n, file: fileById(n.fileId) })).filter((n) => n.file || n.fileId);
-  const rows = notesFilter === 'private'
+  const byScope = notesFilter === 'private'
     ? allRows.filter((n) => n.isPrivate)
     : notesFilter === 'shared'
       ? allRows.filter((n) => !n.isPrivate)
@@ -2137,6 +2137,15 @@ function renderNotes() {
   const privCount = allRows.filter((n) => n.isPrivate).length;
   const sharedCount = allRows.length - privCount;
   const newN = allRows.filter(isNewNote).length;
+
+  // 상단 돋보기 검색어를 메모에도 적용한다 (본문·라이버·시리즈·트랙명)
+  const q = state.search.trim().toLowerCase();
+  const rows = q
+    ? byScope.filter((n) => {
+        const hay = [n.text, n.author, fileTrackLabel(n.file, n.fileId)].filter(Boolean).join(' ').toLowerCase();
+        return hay.includes(q);
+      })
+    : byScope;
 
   const filterBar = `<div class="notes-filter" role="tablist">
     <button type="button" class="chip ${notesFilter === 'all' ? 'is-on' : ''}" data-act="notes-filter" data-filter="all">전체 ${allRows.length}</button>
@@ -2146,7 +2155,9 @@ function renderNotes() {
 
   if (!rows.length) {
     area.innerHTML = `<div class="listhead"><span>메모 <b>0</b>개</span></div>` + filterBar
-      + emptyHTML({ icon: notesFilter === 'private' ? '🔒' : '💬', title: notesFilter === 'private' ? '나만 보는 메모가 없어요' : '아직 메모가 없어요', desc: '재생 중 원하는 지점에서 메모를 남기면<br>타임스탬프와 함께 여기에 모여요.' });
+      + (q
+        ? emptyHTML({ icon: '🔎', title: '맞는 메모가 없어요', desc: `“${esc(state.search.trim())}”(으)로는 찾지 못했어요.<br>메모 본문·라이버·시리즈·트랙명에서 찾아요.` })
+        : emptyHTML({ icon: notesFilter === 'private' ? '🔒' : '💬', title: notesFilter === 'private' ? '나만 보는 메모가 없어요' : '아직 메모가 없어요', desc: '재생 중 원하는 지점에서 메모를 남기면<br>타임스탬프와 함께 여기에 모여요.' }));
     return;
   }
 
@@ -2175,7 +2186,7 @@ function renderNotes() {
   });
 
   const head = `<div class="listhead">
-      <span>메모 <b>${rows.length}</b>개 · 작성자 <b>${authors.length}</b>명${newN ? ` · 새 메모 <b>${newN}</b>개` : ''}</span>
+      <span>메모 <b>${rows.length}</b>개${q ? ` · “${esc(state.search.trim())}”` : ''} · 작성자 <b>${authors.length}</b>명${newN ? ` · 새 메모 <b>${newN}</b>개` : ''}</span>
       ${newN ? '<button class="mini has-content" data-act="mark-seen">모두 읽음</button>' : ''}
     </div>` + filterBar;
 
@@ -2881,7 +2892,7 @@ function openSettings() {
       <p class="hint">공유 메모·태그는 드라이브의 <b>${META_NAME}</b> 파일에 저장되어, 같은 드라이브를 연결한 사람과 함께 볼 수 있어요.</p>
     </div>
 
-    <p class="note" style="text-align:center;margin-top:18px">NIJI VOICE · PWA v1.0</p>
+    <p class="note" style="text-align:center;margin-top:18px">NIJI VOICE · PWA v1.1 · build 120</p>
   `, { tall: true });
 
   db.audioUsage().then((u) => {
@@ -3470,6 +3481,7 @@ function npPanelHTML(file, seg) {
   }
   return `
     <div class="np-panel-head">
+      <span class="np-hint">💬 대사 옆 아이콘을 누르면 그 대사에 바로 메모</span>
       <button type="button" data-act="np-edit-lyrics">자막 편집</button>
     </div>
     ${p.lyrics?.length ? `<div class="lyrics" id="sheetLyrics">${p.lyrics.map((l, i) => `
@@ -3804,6 +3816,36 @@ function openNowPlaying() {
       renderList();
       renderTabs();
       renderNowPanel(file, 'memo');
+      return;
+    }
+    if (act === 'memo-reply-open') {
+      const card = b.closest('[data-note-card]') || b.closest('.memo');
+      const form = card?.querySelector('.memo-reply-form');
+      if (!form) return;
+      form.hidden = !form.hidden;
+      if (!form.hidden) form.querySelector('input')?.focus();
+      return;
+    }
+    if (act === 'memo-add-reply' || act === 'np-add-reply') {
+      const noteId = b.dataset.id;
+      const fileId = b.dataset.file || file.id;
+      const scope = b.closest('.memo-replies');
+      const inp = scope?.querySelector('input');
+      const text = (inp?.value || '').trim();
+      if (!text) { toast('답글 내용을 입력해 주세요.', { err: true }); return; }
+      await shared.addReply(fileId, noteId, { author: personal.nickname, authorEmail: currentUserEmail(), text });
+      toast('답글을 남겼어요');
+      renderTabs();
+      renderMemoPanel(file);
+      return;
+    }
+    if (act === 'np-del-reply') {
+      try {
+        await shared.removeReply(b.dataset.file || file.id, b.dataset.id, b.dataset.reply, { by: personal.nickname, byEmail: currentUserEmail() });
+        toast('답글을 지웠어요');
+      } catch (e) { toast(e?.message || '지울 수 없어요', { err: true }); }
+      renderTabs();
+      renderMemoPanel(file);
       return;
     }
     if (act === 'np-del') {
