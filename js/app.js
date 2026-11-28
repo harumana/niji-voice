@@ -2719,6 +2719,13 @@ async function loadParsed(file, { network = true } = {}) {
 
   let rec = null;
   try { rec = await db.get('parsed', file.id); } catch {}
+  if (rec && isStaleParsed(file, rec)) {
+    // 파일이 캐시보다 나중에 바뀌었다 — 지우고 새로 읽는다
+    try { await db.del('parsed', file.id); } catch {}
+    cachedEmpty.delete(file.id);
+    parsedCache.delete(file.id);
+    rec = null;
+  }
   if (rec) {
     if (rec.empty) { cachedEmpty.add(file.id); return null; }
     return hydrate(rec);
@@ -2764,6 +2771,14 @@ async function primeCache() {
     const rows = await db.all('parsed');
     for (const r of rows) {
       if (!r?.fileId) continue;
+      const f0 = fileById(r.fileId);
+      if (f0 && isStaleParsed(f0, r)) {
+        // 자막만 고쳐 덮어쓴 파일 — 예전 캐시는 버리고 열 때 다시 읽는다
+        try { await db.del('parsed', r.fileId); } catch {}
+        parsedCache.delete(r.fileId);
+        cachedEmpty.delete(r.fileId);
+        continue;
+      }
       if (r.empty) { cachedEmpty.add(r.fileId); continue; }
       const p = parsedCache.get(r.fileId) || hydrate(r);
       const f = fileById(r.fileId);
@@ -2778,6 +2793,16 @@ async function primeCache() {
 function indexCount() { return parsedCache.size + cachedEmpty.size; }
 
 const cachedEmpty = new Set();
+
+/**
+ * 캐시를 만든 뒤에 파일이 바뀌었는지 — 같은 ID로 자막만 고쳐 올린 파일을 걸러낸다.
+ * (증분 동기화가 없던 때 받아 둔 캐시도 이 기준으로 한 번 걸러진다)
+ */
+function isStaleParsed(file, rec) {
+  if (!file || !rec?.parsedAt) return false;
+  const changed = Date.parse(file.modifiedTime || '');
+  return Number.isFinite(changed) && changed > Number(rec.parsedAt) + 2000;
+}
 
 /**
  * 바뀐 파일의 자막·태그 캐시를 비운다.
