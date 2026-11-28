@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 132;
+const APP_BUILD = 133;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -6099,6 +6099,78 @@ async function boot() {
     else window.addEventListener('load', registerSw, { once: true });
   }
   window.__appReady = true;
+  // 유닛 표기 정리용 일회성 도구 (TPE2만 바꾼다)
+  window.__nijiTagFix = {
+    async scan() {
+      const out = [];
+      const files = state.files.filter((f) => (f.path || []).some((p) => /heroes of the east/i.test(p)));
+      for (const f of files) {
+        let tag = null;
+        try { tag = parseId3(await drive.readId3(f.id)); } catch { tag = null; }
+        out.push({ id: f.id, name: f.name, size: f.size, albumArtist: tag ? tag.albumArtist : null, artist: tag ? tag.artist : null });
+      }
+      return out;
+    },
+    async patch(next = 'Oriens', dry = false) {
+      const log = [];
+      const files = state.files.filter((f) => (f.path || []).some((p) => /heroes of the east/i.test(p)));
+      for (const f of files) {
+        try {
+          const res = await drive.raw(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(f.id)}?alt=media`);
+          const buf = new Uint8Array(await res.arrayBuffer());
+          if (!(buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33)) { log.push({ name: f.name, skipped: 'no id3' }); continue; }
+          const major = buf[3];
+          const headerLen = major === 2 ? 6 : 10;
+          const tagSize = ((buf[6] & 0x7f) << 21) | ((buf[7] & 0x7f) << 14) | ((buf[8] & 0x7f) << 7) | (buf[9] & 0x7f);
+          const end = Math.min(buf.length, 10 + tagSize);
+          const want = major === 2 ? 'TP2' : 'TPE2';
+          let pos = 10;
+          let found = null;
+          while (pos + headerLen <= end) {
+            let id = '';
+            for (let i = 0; i < (major === 2 ? 3 : 4); i += 1) id += String.fromCharCode(buf[pos + i]);
+            if (!/^[A-Z0-9]{3,4}$/.test(id)) break;
+            let size = 0;
+            if (major === 2) size = (buf[pos + 3] << 16) | (buf[pos + 4] << 8) | buf[pos + 5];
+            else if (major === 4) size = ((buf[pos + 4] & 0x7f) << 21) | ((buf[pos + 5] & 0x7f) << 14) | ((buf[pos + 6] & 0x7f) << 7) | (buf[pos + 7] & 0x7f);
+            else size = ((buf[pos + 4] << 24) | (buf[pos + 5] << 16) | (buf[pos + 6] << 8) | buf[pos + 7]) >>> 0;
+            if (size <= 0) break;
+            if (id === want) { found = { at: pos + headerLen, size }; break; }
+            pos += headerLen + size;
+          }
+          if (!found) { log.push({ name: f.name, skipped: 'no TPE2' }); continue; }
+          const enc = buf[found.at];
+          const body = buf.subarray(found.at + 1, found.at + found.size);
+          const wide = enc === 1 || enc === 2;
+          const dec = new TextDecoder(wide ? 'utf-16le' : enc === 3 ? 'utf-8' : 'windows-1252');
+          const before = dec.decode(body).replace(/\u0000+$/, '');
+          if (before === next) { log.push({ name: f.name, before, after: next, unchanged: true }); continue; }
+          const bom = wide && body.length >= 2 && ((body[0] === 0xff && body[1] === 0xfe) || (body[0] === 0xfe && body[1] === 0xff));
+          const keep = bom ? 2 : 0;
+          const bytes = wide
+            ? (() => { const a = new Uint8Array(next.length * 2); for (let i = 0; i < next.length; i += 1) { const c = next.charCodeAt(i); a[i * 2] = c & 0xff; a[i * 2 + 1] = c >> 8; } return a; })()
+            : new TextEncoder().encode(next);
+          if (keep + bytes.length > found.size) { log.push({ name: f.name, skipped: 'new value too long', before }); continue; }
+          if (dry) { log.push({ name: f.name, before, would: next, enc, frameSize: found.size }); continue; }
+          const out = buf.slice();
+          out.fill(0, found.at + 1 + keep, found.at + found.size);
+          out.set(bytes, found.at + 1 + keep);
+          const up = await drive.raw(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(f.id)}?uploadType=media&fields=id,size,modifiedTime`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'audio/mpeg' },
+            body: new Blob([out], { type: 'audio/mpeg' }),
+          });
+          const meta = await up.json();
+          await db.del('parsed', f.id).catch(() => {});
+          parsedCache.delete(f.id);
+          log.push({ name: f.name, before, after: next, sizeBefore: buf.length, sizeAfter: meta.size || null, modifiedTime: meta.modifiedTime || '' });
+        } catch (e) {
+          log.push({ name: f.name, error: String((e && e.message) || e) });
+        }
+      }
+      return log;
+    },
+  };
 }
 
 /** renew the hour-long token in the background so relaunch rarely asks again */
