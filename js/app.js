@@ -2679,12 +2679,12 @@ async function renderLyricsView() {
   const indexed = indexCount();
   area.innerHTML = `
     <div class="indexbar">
-      <span>가사 인덱스 <b>${indexed}</b>/${total}</span>
+      <span>자막 인덱스 <b>${indexed}</b>/${total}</span>
       <span class="bar"><i style="width:${total ? Math.round((indexed / total) * 100) : 0}%"></i></span>
       <button class="mini ${indexed < total ? 'has-content' : ''}" data-act="index-run">${state.indexRunning ? '중지' : '만들기'}</button>
     </div>
     <div class="lyrics-search">
-      <input id="lyricsInput" type="search" placeholder="가사 키워드 검색 (일본어 / 한국어)" value="${esc(state.lyricsQuery)}" enterkeyhint="search" />
+      <input id="lyricsInput" type="search" placeholder="자막 키워드 검색 (일본어 / 한국어)" value="${esc(state.lyricsQuery)}" enterkeyhint="search" />
     </div>
     <div id="lyricsHits"></div>`;
   const input = $('#lyricsInput');
@@ -2701,7 +2701,7 @@ async function runLyricsSearch() {
   const q = state.lyricsQuery.trim().toLowerCase();
   if (!q) {
     host.innerHTML = emptyHTML({
-      icon: '🔎', title: '가사로 찾아보세요',
+      icon: '🔎', title: '자막으로 찾아보세요',
       desc: 'MP3에 심어 둔 자막(일본어 원문·한국어 해석)에서 키워드를 찾고,<br>결과를 누르면 그 대사 지점부터 바로 재생해요.<br><span style="opacity:.8">“만들기”를 누르면 전체 파일의 자막을 한 번에 인덱싱합니다.</span>',
     });
     return;
@@ -2732,8 +2732,8 @@ async function runLyricsSearch() {
 
   if (!hits.length) {
     host.innerHTML = emptyHTML({
-      icon: '🔍', title: '일치하는 가사가 없어요',
-      desc: parsedCache.size ? '다른 키워드로 찾아보세요.' : '아직 인덱싱된 가사가 없어요. 위의 “만들기”를 눌러 주세요.',
+      icon: '🔍', title: '일치하는 자막이 없어요',
+      desc: parsedCache.size ? '다른 키워드로 찾아보세요.' : '아직 인덱싱된 자막이 없어요. 위의 “만들기”를 눌러 주세요.',
     });
     return;
   }
@@ -3411,7 +3411,7 @@ function openSettings() {
     </div>
 
     <div class="field">
-      <label>가사 인덱스</label>
+      <label>자막 인덱스</label>
       <div class="indexbar" style="margin:0">
         <span style="flex:1 1 auto">${indexCount()} / ${state.files.length} 파일</span>
         <button class="mini" data-act="index-run">${state.indexRunning ? '중지' : '인덱싱'}</button>
@@ -3478,8 +3478,8 @@ function openSettings() {
       db.clear('audio').then(() => { offlineIds.clear(); toast('오프라인 저장을 비웠어요'); renderList(); closeSheet(); });
     }
     if (act === 'clear-index') {
-      if (!confirm('가사 인덱스(자막·커버 캐시)를 지울까요? 다시 만들 수 있어요.')) return;
-      db.clear('parsed').then(() => { parsedCache.clear(); cachedEmpty.clear(); toast('가사 인덱스를 지웠어요'); renderList(); closeSheet(); });
+      if (!confirm('자막·커버 캐시를 지울까요? 다시 만들 수 있어요.')) return;
+      db.clear('parsed').then(() => { parsedCache.clear(); cachedEmpty.clear(); toast('자막 인덱스를 지웠어요'); renderList(); closeSheet(); });
     }
     if (act === 'index-run') { closeSheet(); startIndexing(); }
   });
@@ -3831,7 +3831,7 @@ function openLyricsSheet(file) {
       <textarea id="trOrig" placeholder="원문 자막">${esc(transcript?.original || '')}</textarea>
       <textarea id="trTrans" placeholder="해석 자막">${esc(transcript?.translated || '')}</textarea>
       <div class="btnrow"><button class="btn-secondary" data-act="save-sub">자막 저장</button></div>
-      <p class="hint">여기에 넣은 자막은 드라이브의 공유 메타데이터에 저장되어, 가사 검색에도 함께 걸려요.</p>
+      <p class="hint">여기에 넣은 자막은 드라이브의 공유 메타데이터에 저장되어, 자막 검색에도 함께 걸려요.</p>
     </div>
   `, { tall: true });
 
@@ -3911,7 +3911,7 @@ function memoStampHTML(pin) {
   return `<button type="button" class="stamp ${t == null ? 'is-all' : ''}" id="npMemoStamp" data-act="np-stamp" data-t="${t == null ? '' : t}" title="누르면 ‘구간 시간’ ↔ ‘전체’" aria-label="메모 시간: ${memoStampLabel(pin)}">${memoStampLabel(pin)}</button>`;
 }
 
-/** 뱃지 글자만 바꿔 다시 그린다 (가사 스크롤·입력값을 지키기 위해) */
+/** 뱃지 글자만 바꿔 다시 그린다 (자막 스크롤·입력값을 지키기 위해) */
 function updateStampUI() {
   const el = $('#npMemoStamp');
   if (!el) return;
@@ -3924,7 +3924,7 @@ function updateStampUI() {
   el.title = t == null ? '전체 메모 — 누르면 구간 시간으로' : '구간 시간 — 누르면 ‘전체’로';
 }
 
-/** 가사·대사 화면 아래에 붙는 한 줄 메모 입력 바 */
+/** 자막·대사 화면 아래에 붙는 한 줄 메모 입력 바 */
 function lyricMemoBarHTML(pin) {
   const privOn = isMemoPrivate();
   return `
@@ -4167,9 +4167,9 @@ function renderMemoPanel(file, { focus = false, keepText = true } = {}) {
   }
 }
 
-/** 가사·메모 시트를 끌어내려 접으면 위의 커버가 그만큼 커진다 */
+/** 자막·메모 시트를 끌어내려 접으면 위의 커버가 그만큼 커진다 */
 /**
- * 가사·메모를 위로 끌어올려 큰 커버 자리가 사라질 만큼 좁아지면,
+ * 자막·메모를 위로 끌어올려 큰 커버 자리가 사라질 만큼 좁아지면,
  * 커버를 없애지 않고 제목 정보 왼쪽의 작은 커버로 옮긴다.
  */
 function syncMiniCover(npEl) {
@@ -4189,8 +4189,8 @@ function bindPanelDrag(body) {
   if (!drag || !panel || !npEl) return;
 
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-  const minH = 132; // 자막 편집 줄 + 가사 + 메모 입력 바가 함께 보이는 높이
-  // 커버가 이만큼보다 작아지지는 않는다 (가사를 아무리 올려도)
+  const minH = 132; // 자막 편집 줄 + 자막 목록 + 메모 입력 바가 함께 보이는 높이
+  // 커버가 이만큼보다 작아지지는 않는다 (자막을 아무리 올려도)
   const artMin = () => Math.round(clamp(npEl.clientHeight * 0.3, 120, 200));
   // 제목·시크·컨트롤·칩·손잡이가 실제로 차지한 높이를 빼고 남는 만큼이 패널 최대 높이
   const usedH = () => {
@@ -4265,7 +4265,7 @@ function bindPanelDrag(body) {
 /**
  * 재생 화면을 아래로 쓀어내려 닫는다.
  * - 커버·제목·진행바·컨트롤·칩 등 위쪽에서 끌면 시트가 손가락을 따라 내려온다
- * - 가사·메모 목록은 스크롤이 맨 위(scrollTop <= 2)일 때만 같이 내려간다
+ * - 자막·메모 목록은 스크롤이 맨 위(scrollTop <= 2)일 때만 같이 내려간다
  * - 시크바·높이 손잡이·입력창은 그대로 쓴다
  */
 function bindNowDismiss(npEl, body) {
@@ -4477,7 +4477,7 @@ function openNowPlaying() {
       <div class="np-optrow" id="npRateOpt" hidden>
         ${[0.75, 1, 1.25, 1.5].map((r) => `<button type="button" class="chip ${Math.abs((player.rate || 1) - r) < 0.001 ? 'is-on' : ''}" data-act="np-rate-set" data-rate="${r}">${rateLabel(r)}</button>`).join('')}
       </div>
-      <div class="np-drag" id="npDrag" role="separator" aria-label="가사 영역 높이 조절"><span></span></div>
+      <div class="np-drag" id="npDrag" role="separator" aria-label="자막 영역 높이 조절"><span></span></div>
       <div class="np-panel" id="npPanel">${npPanelHTML(file)}</div>
     </div>
   `, { full: true });
@@ -4514,7 +4514,7 @@ function openNowPlaying() {
   bindPanelDrag(body);
   bindNowDismiss(body.querySelector('.np'), body);
 
-  // 가사 아래 입력 바 — 입력을 시작하는 순간의 위치를 뱃지에 잡아 둔다 (재생이 흘러도 안 밀린다)
+  // 자막 아래 입력 바 — 입력을 시작하는 순간의 위치를 뱃지에 잡아 둔다 (재생이 흘러도 안 밀린다)
   const pinOnType = (e) => {
     if (e.target?.id !== 'npMemoInput') return;
     const cur = memoPinFor(file);
@@ -4655,7 +4655,7 @@ function openNowPlaying() {
       const next = !isMemoPrivate();
       setMemoPrivate(next);
       if (b.closest('.np-lyricbar')) {
-        // 가사 탭 입력 바는 다시 그리면 스크롤이 튀므로 그 자리에서만 바꿔 준다
+        // 자막 탭 입력 바는 다시 그리면 스크롤이 튀므로 그 자리에서만 바꿔 준다
         b.classList.toggle('is-on', next);
         b.textContent = next ? '🔒' : '🌐';
         b.title = next ? '🔒 나만 보기' : '🌐 공유 메모';
@@ -4681,7 +4681,7 @@ function openNowPlaying() {
       }
       renderList();
       renderTabs();
-      // 가사 화면은 그대로 두고 입력칸만 비운다 (스크롤·재생 위치 유지)
+      // 자막 화면은 그대로 두고 입력칸만 비운다 (스크롤·재생 위치 유지)
       if (inp) inp.value = '';
       updateStampUI();
       updateNotePill();
@@ -5168,7 +5168,7 @@ async function startIndexing() {
   const todo = state.files.filter((f) => !parsedCache.has(f.id) && !cachedEmpty.has(f.id));
   let ok = 0;
   let fail = 0;
-  const t = toastProgress('가사 인덱싱');
+  const t = toastProgress('자막 인덱싱');
   for (const f of todo) {
     if (state.indexCancel) break;
     try {
@@ -5186,7 +5186,7 @@ async function startIndexing() {
   }
   t.done();
   state.indexRunning = false;
-  toast(`가사 인덱싱 완료 — ${ok}개 추가${fail ? `, ${fail}개 실패` : ''}`);
+  toast(`자막 인덱싱 완료 — ${ok}개 추가${fail ? `, ${fail}개 실패` : ''}`);
   if (state.view === 'lyrics') renderLyricsView();
   if (ui.sheet === 'settings') openSettings();
 }
@@ -5258,7 +5258,7 @@ async function refreshCurrentView() {
   if (state.view === 'lyrics') {
     await refreshMetaOnly();
     renderLyricsView();
-    toast('가사를 새로고침했어요');
+    toast('자막을 새로고침했어요');
     return;
   }
   await refresh(true);
@@ -5930,6 +5930,8 @@ async function boot() {
         // 토큰이 늦게 붙어도 커버는 이때부터 그린다
         coverRetries = 0;
         watchCovers();
+        // 토큰이 늦게 붙은 경우 — 저장 목록만 있던 때 못 읽은 드라마 태그를 이제 읽는다
+        scanCategoryLivers();
         // 저장해 둔 목록은 영구 캐시로 쓴다 — 새로 받는 건 자동 새로고침을 켠 경우뿐
         if (fromCache) {
           if (personal.autoSync) loadLive({ interactive: false, silent: true }).catch(() => {});
@@ -5947,16 +5949,6 @@ async function boot() {
     else window.addEventListener('load', registerSw, { once: true });
   }
   window.__appReady = true;
-  // 진단용 읽기 전용 훅 (태그·라이버 귀속 확인)
-  window.__nijiDebug = {
-    categoryFiles: () => state.files.filter((f) => f.notLiver).map((f) => ({
-      id: f.id, name: f.name, liver: f.liver, tried: !!f._liverTried, livers: f._livers || [],
-    })),
-    parsed: (id) => { const p = parsedCache.get(id); return p ? { artist: p.artist, albumArtist: p.albumArtist, album: p.album } : null; },
-    liversOf: (id) => { const f = fileById(id); try { return f ? liversOf(f) : null; } catch (e) { return String(e); } },
-    units: () => [...unitNames()],
-    counts: () => Object.fromEntries(collectLivers()),
-  };
 }
 
 /** renew the hour-long token in the background so relaunch rarely asks again */

@@ -160,7 +160,7 @@ input, textarea, select { font: inherit; color: inherit; letter-spacing: inherit
 }
 
 /* ───────── 세로 스크롤바 ─────────
-   iOS 사파리 기본 스크롤바는 손을 떼면 사라져서, 목록·시트·가사 영역에는
+   iOS 사파리 기본 스크롤바는 손을 떼면 사라져서, 목록·시트·자막 영역에는
    얇은 세로 막대를 항상 보이게 한다. 가로(width 축) 막대는 두지 않는다. */
 .scroller,
 .sheet-body,
@@ -871,7 +871,7 @@ body.selmode .btn-playall { opacity: 0; pointer-events: none; }
 .lrc-line.is-on .orig { color: #111827; font-weight: 700; }
 .lrc-line.is-on .trans { color: #6b7280; font-weight: 400; }
 
-/* 가사 화면 아래 한 줄 메모 입력 바 */
+/* 자막 화면 아래 한 줄 메모 입력 바 */
 .np-lyricbar {
   flex: 0 0 auto;
   display: flex; align-items: center; gap: 6px;
@@ -1290,7 +1290,7 @@ body.selmode .btn-playall { opacity: 0; pointer-events: none; }
 .np-meta .np-sub { text-align: center; }
 .np-meta .np-tags { justify-content: center; }
 
-/* 가사·메모를 크게 키워 큰 커버 자리가 없어지면 제목 옆의 작은 커버로 */
+/* 자막·메모를 크게 키워 큰 커버 자리가 없어지면 제목 옆의 작은 커버로 */
 .np-mini { display: none; }
 .np-mini img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .np.is-mini { display: flex; flex-direction: column; }
