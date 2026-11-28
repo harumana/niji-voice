@@ -8,18 +8,18 @@
 <link rel="stylesheet" href="../css/app.css" />
 <style>
   body { padding: 12px 12px 40px; background: #eef0f4; overflow: auto; height: auto; }
-  .box { max-width: 600px; margin: 0 auto 22px; }
-  .cap { font-size: 12px; font-weight: 700; color: #374151; margin: 0 0 6px; }
+  .hx-box { max-width: 600px; margin: 0 auto 22px; }
+  .hx-cap { font-size: 12px; font-weight: 700; color: #374151; margin: 0 0 6px; }
   .frame { height: 70dvh; background: #fff; border-radius: 14px; overflow: hidden; box-shadow: 0 8px 24px rgba(17,24,39,.12); }
   .frame .sheet { height: 100%; max-height: none; border-radius: 14px; animation: none; }
   .out { font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; background: #fff; border-radius: 10px; padding: 10px; }
-  .card { background: #fff; border-radius: 14px; padding: 8px 8px 4px; }
+  .hx-phone { width: 390px; max-width: 100%; margin: 0 auto; background: #fff; border-radius: 18px; padding: 6px 8px 12px; box-shadow: 0 8px 24px rgba(17,24,39,.12); }
 </style>
 </head>
 <body>
 
-<div class="box">
-  <p class="cap">1) 라이버 선택 시트 — 목록을 끝까지 스크롤한 뒤</p>
+<div class="hx-box">
+  <p class="hx-cap">1) 라이버 선택 시트 — 목록을 끝까지 스크롤한 뒤</p>
   <div class="frame">
     <div class="sheet" id="sheet">
       <div class="sheet-grab"></div>
@@ -38,19 +38,27 @@
   </div>
 </div>
 
-<div class="box">
-  <p class="cap">2) 시리즈 상세 — 이어 듣기 바로가기</p>
-  <div class="card">
+<div class="hx-box">
+  <p class="hx-cap">2) 시리즈 상세 — 이어 듣기 바로가기 (390px 폰 폭)</p>
+  <div class="hx-phone">
     <h2 class="sd-title">보이스 드라마</h2>
     <div class="sd-meta">4개 보이스 · 2024</div>
     <button type="button" class="sd-play has-resume"><svg><use href="#i-play"/></svg>전체 재생</button>
     <button type="button" class="sd-resume"><svg><use href="#i-play"/></svg><span>이어 듣기 · 04트랙 00:30</span></button>
-    <button type="button" class="sd-play"><svg><use href="#i-play"/></svg>전체 재생 (비교용)</button>
   </div>
 </div>
 
-<div class="box">
-  <p class="cap">3) player.js 이어 듣기 동작</p>
+<div class="hx-box">
+  <p class="hx-cap">2-1) 이어 듣기가 없을 때 (비교용)</p>
+  <div class="hx-phone">
+    <h2 class="sd-title">한 사람 분 보이스</h2>
+    <div class="sd-meta">1개 보이스 · 2024</div>
+    <button type="button" class="sd-play"><svg><use href="#i-play"/></svg>전체 재생</button>
+  </div>
+</div>
+
+<div class="hx-box">
+  <p class="hx-cap">3) player.js 이어 듣기 동작</p>
   <div class="out" id="out">준비 중…</div>
 </div>
 
