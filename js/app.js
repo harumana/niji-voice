@@ -1,7 +1,7 @@
 /**
  * NIJI VOICE — app shell, views and wiring.
  */
-import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME } from './drive.js';
+import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, FOLDER_MIME, isAudio, isImage, coverUrlOf } from './drive.js';
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -586,6 +586,8 @@ async function loadLive({ interactive = false, silent = false } = {}) {
       await resolveRootId();
     }
 
+    const started = await beginFullScan();
+    const prevFiles = new Map(state.files.filter((f) => !f.offline).map((f) => [f.id, f]));
     let tree = await drive.tree(settings.rootId, {
       skipFolder: skipFolderFilter,
       onProgress: silent ? undefined : ({ done }) => { setConnText(`불러오는 중… (${done}개 폴더)`); },
@@ -612,6 +614,20 @@ async function loadLive({ interactive = false, silent = false } = {}) {
     meta.onChange(() => saveMetaCache(meta.data));
     state.mode = 'live';
     state.liveError = '';
+    // 다음부터는 바뀐 것만 받도록 기준 토큰을 저장하고, 달라진 파일의 자막 캐시를 비운다
+    const changed = new Set();
+    if (prevFiles.size) {
+      for (const f of tree.files) {
+        const p = prevFiles.get(f.id);
+        if (!p
+          || (p.modifiedTime || '') !== (f.modifiedTime || '')
+          || Number(p.size || 0) !== Number(f.size || 0)) changed.add(f.id);
+      }
+    }
+    saveChangeState(started.token, driveIdInTree(tree) || started.driveId);
+    if (changed.size) await invalidateParsed(changed);
+    lastSyncInfo = { at: Date.now(), mode: 'full', added: 0, updated: 0, removed: 0, invalidated: changed.size, error: '' };
+    window.__nijiSync = lastSyncInfo;
     enrich(tree);
     saveTreeCache(tree);
     saveMetaCache(meta.data);
@@ -675,13 +691,12 @@ async function syncQuietly() {
   state.syncing = true;
   const before = treeSignature();
   try {
-    const tree = await drive.tree(settings.rootId, { skipFolder: skipFolderFilter });
+    await loadTree();
     if (shared?.load) { await shared.load(); syncProfileFromGoogle(); }
     try { await priv.load(); } catch {}
     lastMetaRefresh = Date.now();
-    enrich(tree);
-    saveTreeCache(tree);
     saveMetaCache(shared?.data);
+    await mergeOfflineIntoLibrary();
     state.fromCache = false;
     state.cachedAt = Date.now();
     if (before !== treeSignature()) renderAll();
@@ -705,6 +720,326 @@ function treeSignature() {
   let h = 0;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
   return `${s.length}:${h}`;
+}
+
+/* ─────────────── 증분 동기화 — 바뀐 파일만 받아 온다 ─────────────── */
+
+/** 마지막으로 맞춘 지점 — 여기서부터 바뀐 것만 changes.list로 받는다 */
+const changeTokenKey = (rootId) => `niji.changeToken.${rootId || settings.rootId || 'default'}`;
+
+function loadChangeState() {
+  try {
+    const raw = localStorage.getItem(changeTokenKey(settings.rootId));
+    if (!raw) return null;
+    const t = raw.trim();
+    if (t.startsWith('{')) {
+      const v = JSON.parse(t);
+      return v?.token ? { token: String(v.token), driveId: v.driveId || '' } : null;
+    }
+    return { token: t, driveId: '' };
+  } catch { return null; }
+}
+
+function saveChangeState(token, driveId) {
+  if (!token) return;
+  try {
+    localStorage.setItem(changeTokenKey(settings.rootId), JSON.stringify({
+      token, driveId: driveId || '', savedAt: Date.now(),
+    }));
+  } catch {}
+}
+
+function clearChangeState(rootId) {
+  try { localStorage.removeItem(changeTokenKey(rootId || settings.rootId)); } catch {}
+}
+
+function driveIdInTree(tree) {
+  return tree?.root?.driveId
+    || (tree?.files || []).find((f) => f?.driveId)?.driveId
+    || (tree?.folders || []).find((f) => f?.driveId)?.driveId
+    || '';
+}
+
+/** 공유 드라이브면 드라이브 id가 있어야 변경 피드가 열린다 — 트리에 없으면 폴더에서 직접 확인 */
+async function resolveDriveId(rootId) {
+  const known = driveIdInTree({ files: state.files, folders: state.folders });
+  if (known) return known;
+  try {
+    const meta = await drive.getFileMeta(rootId, 'id,name,driveId,parents');
+    return meta?.driveId || '';
+  } catch { return ''; }
+}
+
+/** 전체 스캔 직전에 기준 토큰을 잡아 둔다 — 스캔 중에 바뀐 것도 다음 증분에서 잡힌다 */
+async function beginFullScan() {
+  let driveId = '';
+  let token = '';
+  try { driveId = await resolveDriveId(settings.rootId); } catch {}
+  try { token = await drive.getStartPageToken(driveId); } catch {}
+  return { token, driveId };
+}
+
+/** 이 폴더가 NIJI VOICE 트리 안인지 부모 체인으로 확인한다 */
+function locateFolder(folderId, folderMap, rootId) {
+  let cur = folderId;
+  let skipped = false;
+  for (let guard = 0; guard < 64; guard += 1) {
+    if (cur === rootId) return { inside: true, skipped };
+    if (!cur) return { inside: false, skipped };
+    const f = folderMap.get(cur);
+    if (!f) return { inside: false, skipped, pending: true };
+    if (skipFolderFilter(f.name)) skipped = true;
+    cur = f.parentId;
+  }
+  return { inside: false, skipped };
+}
+
+let lastSyncInfo = { at: 0, mode: '', added: 0, updated: 0, removed: 0, invalidated: 0, error: '' };
+
+/**
+ * changes.list 결과를 트리에 반영한다.
+ * 트리 밖·건너뛰는 폴더·삭제된 항목은 목록에서 걷어내고, 새 폴더는 그 안까지 한 번 훑는다.
+ */
+async function applyTreeChanges(changes, { rootId }) {
+  const folderMap = new Map(state.folders.map((f) => [f.id, f]));
+  const fileMap = new Map(state.files.filter((f) => !f.offline).map((f) => [f.id, f]));
+  const changedAudio = new Set();
+  const touchedFolders = new Set();
+  const folderImage = new Map();
+  const rescanFolders = new Set();
+  let added = 0, updated = 0, removed = 0;
+
+  const dropFile = (id) => {
+    const prev = fileMap.get(id);
+    if (!prev) return;
+    fileMap.delete(id);
+    removed += 1;
+    if (isAudio(prev)) changedAudio.add(id);
+  };
+
+  /** 폴더를 지우면 그 아래 폴더·파일도 함께 걷어낸다 */
+  const dropSubtree = (folderId) => {
+    const gone = new Set([folderId]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const f of folderMap.values()) {
+        if (!gone.has(f.id) && gone.has(f.parentId)) { gone.add(f.id); grew = true; }
+      }
+    }
+    for (const id of gone) {
+      if (folderMap.delete(id)) removed += 1;
+      dropFile(id);
+    }
+  };
+
+  // 1) 삭제된 파일·폴더
+  const goneIds = new Set();
+  for (const c of changes) {
+    const id = c?.fileId || c?.file?.id;
+    if (!id) continue;
+    if (c.removed || c.file?.trashed || c.file?.explicitlyTrashed) goneIds.add(id);
+  }
+  goneIds.delete(rootId);
+  for (const id of goneIds) {
+    if (folderMap.has(id)) dropSubtree(id);
+    else dropFile(id);
+  }
+
+  // 2) 추가·이동·이름 변경 — 부모가 아직 목록에 없으면 다음 차례에 다시 본다
+  let pending = [];
+  for (const c of changes) {
+    const f = c?.file;
+    const id = f?.id || c?.fileId;
+    if (!f || !id || id === rootId || c.removed || goneIds.has(id)) continue;
+    pending.push({ id, f });
+  }
+
+  for (let pass = 0; pass < 5 && pending.length; pass += 1) {
+    const retry = [];
+    for (const { id, f } of pending) {
+      let parentId = Array.isArray(f.parents) && f.parents.length ? f.parents[0] : '';
+      if (!parentId) {
+        // 부모 정보가 빠져 오면 이미 알고 있는 자리를 그대로 둔다
+        parentId = fileMap.get(id)?.parentId || folderMap.get(id)?.parentId || '';
+        if (!parentId) continue;
+      }
+      const loc = parentId === rootId
+        ? { inside: true, skipped: false }
+        : locateFolder(parentId, folderMap, rootId);
+      if (loc.pending) { retry.push({ id, f }); continue; }
+      if (!loc.inside || loc.skipped) {
+        // 트리 밖이거나 건너뛰는 폴더 아래 — 예전에 트리에 있었으면 지운다
+        if (folderMap.has(id)) dropSubtree(id);
+        else dropFile(id);
+        continue;
+      }
+
+      if (f.mimeType === FOLDER_MIME) {
+        if (skipFolderFilter(f.name || '')) {
+          if (folderMap.has(id)) dropSubtree(id);
+          continue;
+        }
+        const prev = folderMap.get(id);
+        folderMap.set(id, { id, name: f.name || '', parentId, driveId: f.driveId || prev?.driveId || null });
+        if (prev) {
+          if (prev.parentId !== parentId) rescanFolders.add(id);   // 옮겨 온 폴더는 그 안까지 본다
+          updated += 1;
+        } else {
+          added += 1;
+          rescanFolders.add(id);   // 안에 있던 파일은 변경 목록에 안 나온다 — 그 폴더만 훑는다
+        }
+      } else if (isAudio(f)) {
+        const prev = fileMap.get(id);
+        fileMap.set(id, {
+          id,
+          name: f.name || '',
+          size: Number(f.size || 0),
+          createdTime: f.createdTime || prev?.createdTime || '',
+          modifiedTime: f.modifiedTime || '',
+          parentId,
+          driveId: f.driveId || prev?.driveId || null,
+          folderCover: prev?.folderCover || null,
+          folderCoverId: prev?.folderCoverId || null,
+        });
+        touchedFolders.add(parentId);
+        changedAudio.add(id);   // 같은 ID로 자막만 덮어써도 여기서 걸린다
+        if (prev) updated += 1; else added += 1;
+      } else if (isImage(f)) {
+        folderImage.set(parentId, { id, thumbnailLink: f.thumbnailLink || '' });
+        touchedFolders.add(parentId);
+      }
+    }
+    pending = retry;
+  }
+
+  // 3) 새로 들어왔거나 옮겨 온 폴더는 그 안까지 한 번 훑어 채운다
+  for (const fid of rescanFolders) {
+    if (!folderMap.has(fid) || fid === rootId) continue;
+    let sub = null;
+    try { sub = await drive.tree(fid, { skipFolder: skipFolderFilter }); } catch { continue; }
+    for (const f of sub.folders) {
+      const had = folderMap.has(f.id);
+      folderMap.set(f.id, { id: f.id, name: f.name, parentId: f.parentId, driveId: f.driveId || null });
+      if (had) updated += 1; else added += 1;
+    }
+    for (const f of sub.files) {
+      const had = fileMap.has(f.id);
+      fileMap.set(f.id, { ...f });
+      touchedFolders.add(f.parentId);
+      changedAudio.add(f.id);
+      if (had) updated += 1; else added += 1;
+    }
+  }
+
+  // 4) 바뀐 폴더의 대표 커버(folderCover)를 다시 맞춘다
+  const resolvedCover = new Map();
+  let lookups = 0;
+  for (const fid of touchedFolders) {
+    if (!fid || fid === rootId) continue;
+    const targets = [...fileMap.values()].filter((f) => f.parentId === fid);
+    if (!targets.length) continue;
+    let img = folderImage.get(fid) || null;
+    if (!img) {
+      const known = coverMap().get(fid);
+      if (known) img = { id: known, thumbnailLink: resolvedCover.get(fid)?.thumbnailLink || '' };
+      else if (lookups < 8) {
+        lookups += 1;
+        try {
+          const kids = await drive.listChildren(fid);
+          const first = kids.find((k) => isImage(k));
+          if (first) {
+            img = { id: first.id, thumbnailLink: first.thumbnailLink || '' };
+            rememberFolderCover(fid, first.id);
+          }
+        } catch {}
+      }
+    }
+    if (!img) continue;
+    resolvedCover.set(fid, img);
+    for (const f of targets) {
+      f.folderCoverId = img.id;
+      if (img.thumbnailLink) f.folderCover = coverUrlOf(img);
+    }
+  }
+
+  // 5) 바뀐 파일의 자막·태그 캐시를 비우고 트리를 갱신한다
+  const invalidated = await invalidateParsed(changedAudio);
+
+  const tree = {
+    root: { id: rootId, name: 'NIJI VOICE', parentId: null, driveId: driveIdInTree({ folders: [...folderMap.values()], files: [...fileMap.values()] }) },
+    folders: [...folderMap.values()],
+    files: [...fileMap.values()],
+  };
+  enrich(tree);
+  saveTreeCache(tree);
+  if (state.folderId && state.folderId !== rootId && !state.folderMap.has(state.folderId)) state.folderId = rootId;
+
+  lastSyncInfo = { at: Date.now(), mode: 'changes', added, updated, removed, invalidated, error: '' };
+  window.__nijiSync = lastSyncInfo;
+  return { added, updated, removed, changed: added + updated + removed, invalidated, total: changes.length };
+}
+
+/** changeToken이 있으면 바뀐 것만 받는다. 실패하면 false를 돌려주고 전체 스캔으로 넘긴다. */
+async function syncIncrementally() {
+  const saved = loadChangeState();
+  if (!saved?.token) return { ok: false, reason: 'no-token' };
+  if (!state.folders.length && !state.files.some((f) => !f.offline)) return { ok: false, reason: 'no-tree' };
+  try {
+    const { changes, startPageToken } = await drive.listChanges(saved.token, saved.driveId || '');
+    if (!changes?.length) {
+      // 바뀐 게 없으면 목록은 그대로 두고 토큰만 앞으로 간다
+      saveChangeState(startPageToken || saved.token, saved.driveId || '');
+      lastSyncInfo = { at: Date.now(), mode: 'changes', added: 0, updated: 0, removed: 0, invalidated: 0, error: '' };
+      window.__nijiSync = lastSyncInfo;
+      return { ok: true, added: 0, updated: 0, removed: 0, changed: 0, invalidated: 0, total: 0 };
+    }
+    const stat = await applyTreeChanges(changes, { rootId: settings.rootId });
+    saveChangeState(startPageToken || saved.token, saved.driveId || driveIdInTree({ files: state.files, folders: state.folders }));
+    return { ok: true, ...stat };
+  } catch (e) {
+    if (e instanceof NeedsAuth) throw e;
+    // 토큰 자체가 못 쓰는 것일 때만 버린다 — 일시적 오류는 같은 토큰으로 다음에 다시 시도한다
+    if ([400, 404, 410].includes(e?.status)) clearChangeState();
+    lastSyncInfo = { at: Date.now(), mode: 'changes', added: 0, updated: 0, removed: 0, invalidated: 0, error: String(e?.message || e) };
+    window.__nijiSync = lastSyncInfo;
+    console.warn('[sync] 증분 동기화 실패 — 전체 스캔으로 넘어갑니다', e);
+    return { ok: false, reason: 'error', error: e };
+  }
+}
+
+/**
+ * 목록을 최신으로 맞춘다 — 토큰이 있으면 바뀐 것만, 아니면 전체 스캔.
+ * 전체 스캔에서도 modifiedTime이 달라진 파일은 자막 캐시를 비운다.
+ */
+async function loadTree({ onProgress } = {}) {
+  const inc = await syncIncrementally();
+  if (inc.ok) return { mode: 'changes', ...inc };
+
+  const started = await beginFullScan();
+  const prev = new Map(state.files.filter((f) => !f.offline).map((f) => [f.id, f]));
+  const tree = await drive.tree(settings.rootId, { skipFolder: skipFolderFilter, onProgress });
+  const changed = new Set();
+  if (prev.size) {
+    const now = new Set();
+    for (const f of tree.files) {
+      now.add(f.id);
+      const p = prev.get(f.id);
+      if (!p
+        || (p.modifiedTime || '') !== (f.modifiedTime || '')
+        || Number(p.size || 0) !== Number(f.size || 0)) changed.add(f.id);
+    }
+    for (const id of prev.keys()) if (!now.has(id)) changed.add(id);
+  }
+  saveChangeState(started.token, driveIdInTree(tree) || started.driveId);
+  const invalidated = changed.size ? await invalidateParsed(changed) : 0;
+  enrich(tree);
+  saveTreeCache(tree);
+  if (state.folderId && state.folderId !== tree.root.id && !state.folderMap.has(state.folderId)) state.folderId = tree.root.id;
+
+  lastSyncInfo = { at: Date.now(), mode: 'full', added: 0, updated: 0, removed: 0, invalidated, error: '' };
+  window.__nijiSync = lastSyncInfo;
+  return { mode: 'full', changed: changed.size, invalidated };
 }
 
 /** Skip the untagged original-backup folder unless the user turns it back on. */
@@ -2444,6 +2779,26 @@ function indexCount() { return parsedCache.size + cachedEmpty.size; }
 
 const cachedEmpty = new Set();
 
+/**
+ * 바뀐 파일의 자막·태그 캐시를 비운다.
+ * 같은 파일 ID에 자막만 고쳐 덮어써도 다음에 열 때 새 자막을 다시 읽는다.
+ */
+async function invalidateParsed(ids) {
+  if (!ids || !ids.size) return 0;
+  let n = 0;
+  for (const id of ids) {
+    const f = fileById(id);
+    const key = f ? seriesKeyOf(f) : '';
+    parsedCache.delete(id);
+    cachedEmpty.delete(id);
+    autoTagCache.delete(id);
+    if (key) seriesCover.delete(key);
+    try { await db.del('parsed', id); } catch {}
+    n += 1;
+  }
+  return n;
+}
+
 async function resolveTrack(file) {
   const saved = await db.get('audio', file.id).catch(() => null);
   const parsed = await loadParsed(file, { network: !saved }).catch(() => null);
@@ -2917,7 +3272,7 @@ function openSettings() {
       <p class="hint">공유 메모·태그는 드라이브의 <b>${META_NAME}</b> 파일에 저장되어, 같은 드라이브를 연결한 사람과 함께 볼 수 있어요.</p>
     </div>
 
-    <p class="note" style="text-align:center;margin-top:18px">NIJI VOICE · PWA v1.1 · build 122</p>
+    <p class="note" style="text-align:center;margin-top:18px">NIJI VOICE · PWA v1.1 · build 123</p>
   `, { tall: true });
 
   db.audioUsage().then((u) => {
@@ -3008,10 +3363,17 @@ function parseFolderInput(v) {
 async function saveSettingsFromUI() {
   const clientId = ($('#setClientId')?.value || '').trim();
   const rootId = parseFolderInput($('#setRootId')?.value || '');
+  const prevRoot = settings.rootId;
+  const prevBackup = settings.includeBackup;
   settings.clientId = clientId;
   if (rootId !== settings.rootId) folderCoverMap = null;
   settings.rootId = rootId;
   settings.includeBackup = !!$('#setBackup')?.checked;
+  // 폴더나 원본 백업 범위가 바뀌면 증분 기준을 버리고 전체를 다시 훑는다
+  if (prevRoot !== settings.rootId || prevBackup !== settings.includeBackup) {
+    clearChangeState(prevRoot);
+    clearChangeState(settings.rootId);
+  }
   const autoEl = $('#setAutoSync');
   if (autoEl) { personal.autoSync = !!autoEl.checked; saveJSON(PERSONAL_KEY, personal); }
   saveJSON(SETTINGS_KEY, settings);
@@ -3040,10 +3402,16 @@ async function detectFolder() {
 async function connectFromUI() {
   const clientId = ($('#setClientId')?.value || settings.clientId || '').trim();
   if (clientId) { settings.clientId = clientId; drive.setClientId(clientId); }
+  const prevRoot = settings.rootId;
+  const prevBackup = settings.includeBackup;
   const rootId = parseFolderInput($('#setRootId')?.value || settings.rootId || '');
   if (rootId) settings.rootId = rootId;
   const backupEl = $('#setBackup');
   if (backupEl) settings.includeBackup = !!backupEl.checked;
+  if (prevRoot !== settings.rootId || prevBackup !== settings.includeBackup) {
+    clearChangeState(prevRoot);
+    clearChangeState(settings.rootId);
+  }
   saveJSON(SETTINGS_KEY, settings);
   closeSheet();
   const ok = await loadLive({ interactive: true });
@@ -4566,23 +4934,23 @@ async function refresh(manual = false) {
     } catch {}
   }
   try {
-    const tree = await drive.tree(settings.rootId, {
-      skipFolder: skipFolderFilter,
+    const result = await loadTree({
       onProgress: ({ done }) => setConnText(`불러오는 중… (${done})`),
     });
     await shared.load();
     syncProfileFromGoogle();
     try { await priv.load(); } catch {}
     lastMetaRefresh = Date.now();
-    enrich(tree);
-    saveTreeCache(tree);
     saveMetaCache(shared?.data);
     state.fromCache = false;
     await refreshOfflineIds();
     await primeCache();
     await mergeOfflineIntoLibrary();
     renderAll();
-    if (manual) toast('새로고침 완료');
+    if (manual) {
+      const n = result.changed || 0;
+      toast(result.mode === 'changes' && !n ? '바뀐 파일이 없어요' : '새로고침 완료');
+    }
   } catch (e) {
     if (e instanceof NeedsAuth) {
       toast('다시 연결해 주세요.', { err: true });

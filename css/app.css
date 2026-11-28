@@ -153,9 +153,47 @@ input, textarea, select { font: inherit; color: inherit; letter-spacing: inherit
   position: relative;
   flex: 1 1 auto;
   overflow-y: auto;
+  overflow-x: hidden;          /* 세로 스크롤바만 보이게 — 가로 막대는 만들지 않는다 */
   -webkit-overflow-scrolling: touch;
   padding-bottom: calc(124px + var(--safe-b));
   overscroll-behavior-y: contain;
+}
+
+/* ───────── 세로 스크롤바 ─────────
+   iOS 사파리 기본 스크롤바는 손을 떼면 사라져서, 목록·시트·가사 영역에는
+   얇은 세로 막대를 항상 보이게 한다. 가로(width 축) 막대는 두지 않는다. */
+.scroller,
+.sheet-body,
+.lyrics,
+#npMemoList {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(17, 24, 39, .22) transparent;
+}
+.scroller::-webkit-scrollbar,
+.sheet-body::-webkit-scrollbar,
+.lyrics::-webkit-scrollbar,
+#npMemoList::-webkit-scrollbar {
+  width: 5px;
+  height: 0;
+}
+.scroller::-webkit-scrollbar-track,
+.sheet-body::-webkit-scrollbar-track,
+.lyrics::-webkit-scrollbar-track,
+#npMemoList::-webkit-scrollbar-track {
+  background: transparent;
+}
+.scroller::-webkit-scrollbar-thumb,
+.sheet-body::-webkit-scrollbar-thumb,
+.lyrics::-webkit-scrollbar-thumb,
+#npMemoList::-webkit-scrollbar-thumb {
+  background: rgba(17, 24, 39, .20);
+  border-radius: 999px;
+}
+.scroller::-webkit-scrollbar-thumb:active,
+.sheet-body::-webkit-scrollbar-thumb:active,
+.lyrics::-webkit-scrollbar-thumb:active,
+#npMemoList::-webkit-scrollbar-thumb:active {
+  background: rgba(17, 24, 39, .34);
 }
 /* 당겨서 새로고침 */
 .ptr {

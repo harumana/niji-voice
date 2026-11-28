@@ -12,7 +12,7 @@
 
 const API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
-const FOLDER_MIME = 'application/vnd.google-apps.folder';
+export const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const AUDIO_RE = /\.(mp3|m4a|aac|flac|wav|ogg|opus|mp4)$/i;
 
 export const SCOPES = 'https://www.googleapis.com/auth/drive';
@@ -330,6 +330,52 @@ export class Drive {
 
     await Promise.all(Array.from({ length: Math.min(concurrency, 4) }, worker));
     return { root, folders, files };
+  }
+
+  /* ─────────────────── incremental change feed ─────────────────── */
+
+  /**
+   * Page token that starts the change feed.
+   * A shared drive needs its own driveId — otherwise the token belongs to My Drive.
+   */
+  async getStartPageToken(driveId) {
+    const query = qs({ supportsAllDrives: 'true', ...(driveId ? { driveId } : {}) });
+    const res = await this.raw(`${API}/changes/startPageToken?${query}`);
+    const json = await res.json();
+    return json.startPageToken || '';
+  }
+
+  /**
+   * Every change since `pageToken`, all pages at once.
+   * @returns {Promise<{changes: Array, startPageToken: string}>} the token to use next time
+   */
+  async listChanges(pageToken, driveId, { pageSize = 1000 } = {}) {
+    if (!pageToken) throw new Error('변경 토큰이 없어요');
+    const changes = [];
+    let token = pageToken;
+    let startPageToken = '';
+    let guard = 0;
+    while (token && guard++ < 30) {
+      const query = qs({
+        pageToken: token,
+        pageSize: String(pageSize),
+        fields: 'nextPageToken,newStartPageToken,changes(changeType,fileId,removed,time,file(id,name,mimeType,size,createdTime,modifiedTime,parents,driveId,thumbnailLink,trashed,explicitlyTrashed))',
+        includeRemoved: 'true',
+        supportsAllDrives: 'true',
+        includeItemsFromAllDrives: 'true',
+        ...(driveId ? { driveId, spaces: 'drive' } : {}),
+      });
+      const res = await this.raw(`${API}/changes?${query}`);
+      const json = await res.json();
+      changes.push(...(json.changes || []));
+      if (json.nextPageToken) {
+        token = json.nextPageToken;
+      } else {
+        startPageToken = json.newStartPageToken || '';
+        token = '';
+      }
+    }
+    return { changes, startPageToken };
   }
 
   async listDrives() {
