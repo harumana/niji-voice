@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 147;
+const APP_BUILD = 148;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -2368,8 +2368,8 @@ function liverTone(name) {
     const fg = c.map((v) => blend(v, 0, 0.42));
     return `background:${rgbCss(bg)};color:${rgbCss(fg)}`;
   }
-  const hue = hashHue(name);
-  return `background:hsl(${hue} 50% 94.5%);color:hsl(${hue} 40% 37%)`;
+  // 공식 키 컬러를 모르는 이름은 색을 지어내지 않는다 (중립색으로 둔다)
+  return 'background:#eef0f4;color:#5b6270';
 }
 
 function seriesTileHTML(group) {
