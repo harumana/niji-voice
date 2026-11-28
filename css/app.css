@@ -1104,7 +1104,7 @@ body.selmode .btn-playall { opacity: 0; pointer-events: none; }
   text-align: left; cursor: pointer;
 }
 .liver-heart {
-  flex: 0 0 auto; width: 22px; height: 22px; margin-left: -2px;
+  flex: 0 0 auto; width: 22px; height: 22px; margin-right: -4px;
   display: grid; place-items: center; border-radius: 6px;
   color: #e9c9d3; transition: color .15s, transform .15s;
 }
@@ -1118,7 +1118,7 @@ body.selmode .btn-playall { opacity: 0; pointer-events: none; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .liver-row.is-on .liver-name { color: var(--accent); }
-.liver-count { flex: 0 0 auto; font-size: 11.5px; color: var(--faint); }
+.liver-count { flex: 0 0 auto; min-width: 14px; font-size: 11.5px; color: var(--faint); }
 .liver-check { flex: 0 0 auto; width: 18px; display: grid; place-items: center; color: var(--accent); }
 .liver-check svg { width: 15px; height: 15px; }
 
