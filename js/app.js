@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 148;
+const APP_BUILD = 149;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -2068,24 +2068,35 @@ const UNIT_MEMBERS = [
     members: ['皇れお', '篠宮ゆの', '城瀬いすみ', '花籠つばさ'] },
 ];
 
-/** 이 파일이 들어가는 라이버들 — 분류 폴더 파일은 태그·폴더명에서 참여 라이버를 찾는다 */
+/** 아티스트 태그(TPE1)에 적힌 참여 라이버를 그대로 읽는다 — 명단을 표에 적어 두지 않는다 */
+function participantsOf(f) {
+  const p = parsedCache.get(f.id) || {};
+  const parts = String(p.artist || '').split(/\s*[/,·]\s*/).map((x) => x.trim()).filter(Boolean);
+  if (parts.length < 2) return [];
+  const names = liverFolderNames();
+  const out = [];
+  for (const part of parts) {
+    const n = normName(part);
+    if (!n) continue;
+    const hit = names.find((name) => liverAliases(name).some((a) => a && (a === n || (a.length > 1 && n.includes(a)) || (n.length > 1 && a.includes(n)))));
+    if (hit && !out.includes(hit)) out.push(hit);
+  }
+  return out;
+}
+
+/** 이 파일이 들어가는 라이버들 — 태그에 적힌 참여 라이버 → 폴더·파일명 → 분류 폴더 순서로 찾는다 */
 function liversOf(f) {
   if (!f) return [];
   const own = f.liver || '기타';
   if (isLiverName(liverKey(own))) return [own];
   if (f._liverTried) return f._livers || [own];
+  const tagged = participantsOf(f);
+  if (tagged.length) { f._livers = tagged; f._liverTried = true; return tagged; }
   const p = parsedCache.get(f.id) || {};
   const names = liverFolderNames();
-  const hay = normName([p.artist, p.albumArtist, p.album, displayName(f.name), (f.path || []).slice(1).join(' ')].join(' '));
+  const hay = normName([p.album, displayName(f.name), (f.path || []).slice(1).join(' ')].join(' '));
   const hits = names.filter((name) => liverAliases(name).some((a) => a && hay.includes(a)));
-  // 유닛 이름만 적힌 보이스 드라마도 그 유닛 멤버의 모아보기에 뜨게 한다
-  const table = UNIT_MEMBERS.find((e) => e.keys.some((k) => { const kn = normName(k); return kn && hay.includes(kn); }));
-  const viaUnit = table
-    ? names.filter((name) => table.members.some((m) => liverAliases(name).includes(normName(m)) || normName(liverKey(name)) === normName(m)))
-    : [];
-  const merged = [...new Set([...hits, ...viaUnit])];
-  // 태그를 아직 못 읽었을 수 있으니 빈 결과는 캐시하지 않는다 (다음에 다시 찾아본다)
-  if (merged.length) { f._livers = merged; f._liverTried = true; return merged; }
+  if (hits.length) { f._livers = hits; f._liverTried = true; return hits; }
   return [own];
 }
 
