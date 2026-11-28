@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 161;
+const APP_BUILD = 162;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -1694,8 +1694,8 @@ function folderToggle() {
 function folderToggleInline() {
   const on = state.folderMode === 'tree';
   return `<div class="seg mini-seg" role="group" aria-label="보기 방식">
-    <button type="button" class="${on ? 'is-on' : ''}" data-act="folder-mode" data-mode="tree" aria-pressed="${on}">폴더별</button>
     <button type="button" class="${on ? '' : 'is-on'}" data-act="folder-mode" data-mode="flat" aria-pressed="${!on}">파일별</button>
+    <button type="button" class="${on ? 'is-on' : ''}" data-act="folder-mode" data-mode="tree" aria-pressed="${on}">폴더별</button>
   </div>`;
 }
 
@@ -2985,7 +2985,7 @@ function renderFolders() {
   const crumbHTML = `
     <div class="listhead">
       <span>폴더별 보기</span>
-      <span class="listhead-acts">${folderToggleInline()}</span>
+      <span class="listhead-acts">${folderToggleInline()}<button type="button" class="mini" data-act="select-mode">${state.selectMode ? '선택 해제' : '선택'}</button></span>
     </div>
     <div class="crumbs">
       <button data-act="go-root">NIJI VOICE</button>
