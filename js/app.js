@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 136;
+const APP_BUILD = 137;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -2042,6 +2042,13 @@ const UNIT_MEMBERS = [
   { name: 'すぷれあ', keys: ['すぷれあ', 'スプレア', 'splare', '스푸레아', '스프레아', 'スプレヤ', 'ほしの学園'],
     members: ['皇れお', '篠宮ゆの', '城瀬いすみ', '花籠つばさ'] },
 ];
+
+/** 여러 라이버가 함께 낸 보이스인가 — 아티스트에 구분자가 있거나 2명 이상이 귀속된다 */
+function isGroupVoiceFile(f, p = null) {
+  const parsed = p || parsedCache.get(f.id) || {};
+  if (/[/,·]/.test(String(parsed.artist || ''))) return true;
+  try { return liversOf(f).length >= 2; } catch (e) { return false; }
+}
 
 /** 유닛 표시 이름 하나로 정리한다 (Heroes of the East → Oriens) */
 function unitCanonical(name) {
