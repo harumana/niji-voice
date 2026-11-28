@@ -4023,7 +4023,7 @@ function bindSheetSwipe(enabled) {
   };
   for (const el of [grab, head]) {
     on(el, 'pointerdown', (e) => {
-      if (e.target.closest('button.sheet-x')) return;
+      if (e.target.closest('button')) return;   // 머리줄의 버튼(닫기·공유)은 누르는 대로 둔다
       if (e.button != null && e.button !== 0) return;
       try { el.setPointerCapture(e.pointerId); } catch {}
       start(e);
@@ -5306,6 +5306,7 @@ function openNowPlaying() {
   ensureMemoPin(file);
   const eyebrow = liverShortOf(file) || '지금 재생 중';
   const body = openSheet(eyebrow, `
+    <button type="button" class="np-share" data-act="np-share" aria-label="공유"><svg><use href="#i-share"/></svg></button>
     <div class="np">
       <div class="np-art-wrap" id="npArtWrap">
         <button type="button" class="np-art-big" id="npArt" data-act="np-cover" aria-label="앨범 커버 크게 보기">
@@ -5356,7 +5357,6 @@ function openNowPlaying() {
         <button type="button" class="np-pill ${player.sleep.mode ? 'is-on' : ''}" id="npSleep" data-act="np-sleep"><svg><use href="#i-moon"/></svg>취침</button>
         <button type="button" class="np-pill" data-act="np-queue"><svg><use href="#i-list"/></svg>재생목록</button>
         <button type="button" class="np-pill" data-act="np-more"><svg><use href="#i-more"/></svg>더보기</button>
-        <button type="button" class="np-pill" data-act="np-share"><svg><use href="#i-share"/></svg>공유</button>
       </div>
       <div class="np-optrow" id="npSleepOpt" hidden>
         ${[15, 30, 60].map((m) => `<button type="button" class="chip" data-act="np-sleep-set" data-min="${m}">${m}분</button>`).join('')}

@@ -18,23 +18,32 @@
 <body>
 
 <div class="hx-box">
-  <p class="hx-cap">1) 재생 화면 알약 줄 (공유 추가)</p>
-  <div class="hx-phone">
-    <div class="np-pills">
-      <button type="button" class="np-pill"><svg><use href="#i-memo"/></svg><span class="np-note-label">메모 3</span></button>
-      <button type="button" class="np-pill">A–B</button>
-      <button type="button" class="np-pill">1.0×</button>
-      <button type="button" class="np-pill is-on"><svg><use href="#i-moon"/></svg>취침</button>
-      <button type="button" class="np-pill"><svg><use href="#i-list"/></svg>재생목록</button>
-      <button type="button" class="np-pill"><svg><use href="#i-more"/></svg>더보기</button>
-      <button type="button" class="np-pill"><svg><use href="#i-share"/></svg>공유</button>
-    </div>
-    <div class="np-optrow">
-      <button type="button" class="chip">15분</button>
-      <button type="button" class="chip">30분</button>
-      <button type="button" class="chip">60분</button>
-      <button type="button" class="chip">이 트랙 끝까지</button>
-      <button type="button" class="chip">해제</button>
+  <p class="hx-cap">1) 재생 화면 머리줄 공유 버튼 + 알약 줄(6개 그대로)</p>
+  <div class="hx-sheetwrap">
+    <div class="sheet is-full" style="height:auto">
+      <div class="sheet-grab"></div>
+      <div class="sheet-head">
+        <button type="button" class="np-share" aria-label="공유"><svg><use href="#i-share"/></svg></button>
+        <h2>히바치 마나</h2>
+        <button type="button" class="sheet-x" aria-label="닫기">×</button>
+      </div>
+      <div class="sheet-body">
+        <div class="np-pills">
+          <button type="button" class="np-pill"><svg><use href="#i-memo"/></svg><span class="np-note-label">메모 3</span></button>
+          <button type="button" class="np-pill">A–B</button>
+          <button type="button" class="np-pill">1.0×</button>
+          <button type="button" class="np-pill is-on"><svg><use href="#i-moon"/></svg>취침</button>
+          <button type="button" class="np-pill"><svg><use href="#i-list"/></svg>재생목록</button>
+          <button type="button" class="np-pill"><svg><use href="#i-more"/></svg>더보기</button>
+        </div>
+        <div class="np-optrow">
+          <button type="button" class="chip">15분</button>
+          <button type="button" class="chip">30분</button>
+          <button type="button" class="chip">60분</button>
+          <button type="button" class="chip">이 트랙 끝까지</button>
+          <button type="button" class="chip">해제</button>
+        </div>
+      </div>
     </div>
   </div>
 </div>
