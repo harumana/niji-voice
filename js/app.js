@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 176;
+const APP_BUILD = 177;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -1973,13 +1973,27 @@ function isCategoryName(name) {
   return NON_LIVER.test(liverKey(name)) || /ボイスドラマ|보이스\s*드라마|voice\s*drama/i.test(String(name || ''));
 }
 
+/** 개인 보이스 폴더가 있는 라이버 이름(폴더명)으로 통일한다 */
+function canonicalLiverName(name) {
+  const n = normName(liverKey(name));
+  if (!n) return name;
+  const hit = liverFolderNames().find((fn) => normName(liverKey(fn)) === n);
+  return hit || name;
+}
+
 function collectLivers() {
   const map = new Map();
   const units = unitNames();
   const isCategory = isCategoryName;
+  // 개인 보이스 폴더에 실제 파일이 1개라도 있는 라이버만 목록에 남긴다
+  const personalLivers = new Set();
+  for (const f of state.files) {
+    if (!f.notLiver && f.liver && isLiverName(liverKey(f.liver))) personalLivers.add(f.liver);
+  }
   for (const f of state.files) {
     for (const liver of liversOf(f)) {
       if (isCategory(liver) && !units.has(liver)) continue;   // 보이스 드라마 폴더는 라이버가 아니다
+      if (!units.has(liver) && !personalLivers.has(liver)) continue;   // 개인 보이스가 없는 라이버는 숨긴다
       map.set(liver, (map.get(liver) || 0) + 1);
     }
     for (const unit of unitsOf(f, units)) map.set(unit, (map.get(unit) || 0) + 1);
@@ -2251,7 +2265,7 @@ function liversOf(f) {
   const unit = unitOfFile(f);
   const members = UNIT_MEMBERS.find((e) => e.name === unit);
   if (members && members.members.length) {
-    const list = members.members.slice();
+    const list = members.members.map(canonicalLiverName);
     f._livers = list; f._liverTried = true; return list;
   }
   const p = parsedCache.get(f.id) || {};
