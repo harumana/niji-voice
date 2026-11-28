@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 168;
+const APP_BUILD = 169;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -4612,14 +4612,9 @@ function updateNotePill() {
   const el = $('#npNotes');
   if (!el || !player?.current) return;
   const n = noteCountOf(player.current);
-  let num = el.querySelector('.np-note-n');
-  if (!n) { if (num) num.remove(); return; }
-  if (!num) {
-    num = document.createElement('span');
-    num.className = 'np-note-n';
-    el.appendChild(num);
-  }
-  num.textContent = String(n);
+  const label = el.querySelector('.np-note-label');
+  if (label) label.textContent = n ? `메모 ${n}` : '메모';
+  el.classList.toggle('is-on', !!n);
 }
 
 function openNoteSheet(file) {
@@ -5122,13 +5117,13 @@ function openNowPlaying() {
       </div>
       <div class="np-ctrl">
         <button type="button" data-act="np-prev" aria-label="이전 보이스"><svg><use href="#i-prev"/></svg></button>
-        <button type="button" class="np-skip" data-act="np-back10" aria-label="10초 뒤로"><svg><use href="#i-back10"/></svg><span class="np-skip-n" aria-hidden="true">10</span></button>
+        <button type="button" class="np-skip" data-act="np-back10" aria-label="10초 뒤로"><svg><use href="#i-back10"/></svg></button>
         <button type="button" class="np-play" id="npPlay" data-act="np-play" aria-label="재생/일시정지"><svg><use href="${player.isPlaying ? '#i-pause' : '#i-play'}"/></svg></button>
-        <button type="button" class="np-skip" data-act="np-fwd10" aria-label="10초 앞으로"><svg><use href="#i-fwd10"/></svg><span class="np-skip-n" aria-hidden="true">10</span></button>
+        <button type="button" class="np-skip" data-act="np-fwd10" aria-label="10초 앞으로"><svg><use href="#i-fwd10"/></svg></button>
         <button type="button" data-act="np-next" aria-label="다음 보이스"><svg><use href="#i-next"/></svg></button>
-        <button type="button" class="np-note-btn" id="npNotes" data-act="np-notes" aria-label="이 보이스의 메모 보기"><svg><use href="#i-memo"/></svg>${noteCountOf(file) ? `<span class="np-note-n">${noteCountOf(file)}</span>` : ''}</button>
       </div>
       <div class="np-pills">
+        <button type="button" class="np-pill ${noteCountOf(file) ? 'is-on' : ''}" id="npNotes" data-act="np-notes" aria-label="이 보이스의 메모 보기"><svg><use href="#i-memo"/></svg><span class="np-note-label">메모${noteCountOf(file) ? ` ${noteCountOf(file)}` : ''}</span></button>
         <button type="button" class="np-pill ${player.shuffle ? 'is-on' : ''}" id="npShuffle" data-act="np-shuffle"><svg><use href="#i-shuffle"/></svg>셔플</button>
         <button type="button" class="np-pill ${player.ab.a != null ? 'is-on' : ''}" id="npAB" data-act="np-ab">A–B</button>
         <button type="button" class="np-pill" id="npRate" data-act="np-rate">${rateLabel(player.rate)}</button>
