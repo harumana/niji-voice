@@ -122,14 +122,17 @@
 </div>
 
 <div class="selbar" id="selBar" hidden>
-  <span class="selcount" id="selCount">0개 선택</span>
+  <div class="seltop">
+    <span class="selcount" id="selCount">0개 선택</span>
+    <button type="button" class="selall" id="selAll" data-sel="all-toggle">전체 선택</button>
+    <button type="button" class="ghost seldone" data-sel="cancel">취소</button>
+  </div>
   <div class="selacts">
     <button type="button" data-sel="offline">오프라인</button>
     <button type="button" data-sel="offline-remove" class="danger" hidden>오프라인 삭제</button>
     <button type="button" data-sel="tag">태그</button>
     <button type="button" data-sel="fav">즐겨찾기</button>
     <button type="button" data-sel="playlist">재생목록</button>
-    <button type="button" data-sel="cancel" class="ghost">취소</button>
   </div>
 </div>
 
@@ -208,6 +211,6 @@
     }
   })();
 </script>
-<script type="module" src="js/app.js?v=173"></script>
+<script type="module" src="js/app.js?v=174"></script>
 </body>
 </html>

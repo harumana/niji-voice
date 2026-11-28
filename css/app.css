@@ -517,8 +517,8 @@ body.selmode .btn-playall { opacity: 0; pointer-events: none; }
   width: calc(100% - 20px); max-width: 600px;
   bottom: calc(var(--player-h) + var(--safe-b) + 6px);
   z-index: 40;
-  display: flex; align-items: center; gap: 10px;
-  padding: 9px 12px;
+  display: flex; flex-direction: column; align-items: stretch; gap: 8px;
+  padding: 9px 12px 10px;
   border-radius: var(--r);
   background: rgba(17, 24, 39, .94);
   backdrop-filter: blur(10px);
@@ -528,8 +528,19 @@ body.selmode .btn-playall { opacity: 0; pointer-events: none; }
   animation: rise .16s ease;
 }
 @keyframes rise { from { transform: translate(-50%, 8px); opacity: 0; } }
+.seltop { display: flex; align-items: center; gap: 8px; }
 .selcount { font-size: 12.5px; font-weight: 700; white-space: nowrap; }
-.selacts { display: flex; gap: 4px; margin-left: auto; }
+.seltop button {
+  height: 28px; padding: 0 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .14); color: #fff;
+  font-size: 12px; font-weight: 600;
+  white-space: nowrap;
+}
+.seltop button.ghost { background: transparent; color: rgba(255, 255, 255, .62); }
+.selall { margin-left: auto; }
+.seltop button:disabled { opacity: .35; }
+.selacts { display: flex; flex-wrap: wrap; gap: 4px; }
 .selacts button {
   height: 30px; padding: 0 11px;
   border-radius: 999px;

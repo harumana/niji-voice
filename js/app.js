@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 173;
+const APP_BUILD = 174;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -3304,7 +3304,17 @@ function renderSelectionBar() {
   const rm = $('#selBar [data-sel="offline-remove"]');
   if (rm) rm.hidden = !off;
   $('#selBar [data-sel="offline"]').hidden = off;
-  $$('#selBar [data-sel]').forEach((b) => { b.disabled = n === 0 && b.dataset.sel !== 'cancel'; });
+  const cardIds = $$('#listArea .card[data-id]').map((c) => c.dataset.id);
+  const allOn = cardIds.length > 0 && cardIds.every((id) => state.selected.has(id));
+  const sa = $('#selAll');
+  if (sa) {
+    sa.textContent = allOn ? '전체 해제' : '전체 선택';
+    sa.disabled = cardIds.length === 0;
+  }
+  $$('#selBar [data-sel]').forEach((b) => {
+    const keep = b.dataset.sel === 'cancel' || b.dataset.sel === 'all-toggle';
+    b.disabled = n === 0 && !keep;
+  });
 }
 
 /** 고른 것만 오프라인 저장에서 지운다 */
@@ -6554,6 +6564,15 @@ function onSelAction(e) {
     state.selectMode = false;
     state.selected.clear();
     renderControlbar(); renderSelectionBar(); renderList();
+    return;
+  }
+  if (act === 'all-toggle') {
+    const cardIds = $$('#listArea .card[data-id]').map((c) => c.dataset.id);
+    const allOn = cardIds.length > 0 && cardIds.every((id) => state.selected.has(id));
+    if (allOn) state.selected.clear();
+    else for (const id of cardIds) state.selected.add(id);
+    renderList();
+    renderSelectionBar();
     return;
   }
   if (!ids.length) return;
