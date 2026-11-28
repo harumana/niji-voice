@@ -136,7 +136,7 @@ input, textarea, select { font: inherit; color: inherit; letter-spacing: inherit
 .search input {
   flex: 1 1 auto; min-width: 0; height: 100%;
   border: 0; background: none; outline: none;
-  font-size: 14.5px; color: var(--text);
+  font-size: 16px; color: var(--text);
 }
 .search input::placeholder { color: var(--faint); }
 .search input::-webkit-search-cancel-button { display: none; }
@@ -689,7 +689,7 @@ body.selmode .btn-playall { opacity: 0; pointer-events: none; }
   border-radius: 12px;
   border: 1px solid var(--line);
   background: var(--surface-2);
-  font-size: 14px;
+  font-size: 16px;
   outline: none;
   -webkit-appearance: none;
   appearance: none;
@@ -831,7 +831,7 @@ body.selmode .btn-playall { opacity: 0; pointer-events: none; }
   flex: 1 1 auto; min-width: 0;
   padding: 7px 10px; border-radius: 10px;
   border: 1px solid var(--line); background: var(--surface-2);
-  font-size: 12px;
+  font-size: 16px;
 }
 .memo-reply-form .send {
   flex: 0 0 auto; padding: 7px 10px; border-radius: 10px;
@@ -880,17 +880,18 @@ body.selmode .btn-playall { opacity: 0; pointer-events: none; }
   background: var(--surface);
 }
 .np-lyricbar .stamp {
-  flex: 0 0 auto; min-width: 48px; height: 34px; padding: 0 9px;
+  flex: 0 0 auto; min-width: 52px; height: 34px; padding: 0 9px;
   border-radius: 9px;
   background: var(--fill); color: var(--text-2);
   font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .np-lyricbar .stamp.is-all { background: var(--accent-soft); color: var(--accent); }
 .np-lyricbar input {
   flex: 1 1 auto; min-width: 0; height: 34px; padding: 0 12px;
   border-radius: 9px; border: 1px solid var(--line);
   background: var(--surface-2);
-  outline: none; font-size: 13px;
+  outline: none; font-size: 16px;
 }
 .np-lyricbar input:focus { background: #fff; border-color: rgba(79, 70, 229, .45); }
 .np-lyricbar .lb-scope {
@@ -900,9 +901,9 @@ body.selmode .btn-playall { opacity: 0; pointer-events: none; }
 }
 .np-lyricbar .lb-scope.is-on { background: var(--accent-soft); opacity: 1; }
 .np-lyricbar .lb-send {
-  flex: 0 0 auto; height: 34px; padding: 0 12px;
+  flex: 0 0 auto; height: 34px; padding: 0 11px;
   border-radius: 9px; background: var(--text); color: #fff;
-  font-size: 12.5px; font-weight: 700;
+  font-size: 12.5px; font-weight: 700; white-space: nowrap;
 }
 .lrc-empty { padding: 22px 12px; text-align: center; color: var(--faint); font-size: 12.5px; line-height: 1.7; }
 
@@ -932,7 +933,7 @@ body.selmode .btn-playall { opacity: 0; pointer-events: none; }
   flex: 1 1 auto; height: 40px; padding: 0 14px;
   border-radius: 12px; border: 0;
   background: var(--fill);
-  outline: none; font-size: 14px;
+  outline: none; font-size: 16px;
 }
 .lyrics-search input:focus { box-shadow: 0 0 0 3px var(--accent-soft); }
 
@@ -1423,6 +1424,17 @@ button.badge.np-tag::before { content: "#"; opacity: .55; margin-right: 1px; }
 }
 .np-ctrl button svg { width: 21px; height: 21px; }
 .np-ctrl button:active { background: var(--surface-2); }
+/* 10초 이동: 원호는 SVG, 숫자 10은 HTML 글자로 얹어 작은 크기에서도 또렷하게 */
+.np-ctrl button.np-skip { position: relative; }
+.np-ctrl .np-skip svg { width: 27px; height: 27px; }
+.np-skip-n {
+  position: absolute; inset: 0;
+  display: grid; place-items: center;
+  padding-top: 1px;
+  font-size: 9.5px; font-weight: 800; letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
 .np-ctrl .np-play { width: 60px; height: 60px; background: var(--text); color: #fff; }
 .np-ctrl .np-play svg { width: 24px; height: 24px; }
 .np-ctrl button.is-on { color: var(--accent); }
@@ -1431,15 +1443,19 @@ button.badge.np-tag::before { content: "#"; opacity: .55; margin-right: 1px; }
 
 .np-pills {
   flex: 0 0 auto;
-  display: flex; gap: 6px;
+  display: flex; flex-wrap: wrap; gap: 6px; row-gap: 6px;
+  justify-content: center; align-items: center;
   width: 100%;
-  margin-top: 4px;
+  margin-top: 6px;
   padding: 2px 2px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
 }
-.np-pills::-webkit-scrollbar { display: none; }
+.np-pill-n {
+  display: inline-grid; place-items: center;
+  min-width: 15px; height: 15px; padding: 0 4px;
+  border-radius: 999px;
+  background: var(--text); color: #fff;
+  font-size: 9.5px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
 .np-pill {
   flex: 0 0 auto;
   display: inline-flex; align-items: center; gap: 4px;
@@ -1497,6 +1513,7 @@ button.badge.np-tag::before { content: "#"; opacity: .55; margin-right: 1px; }
   border-radius: 9px;
   background: var(--surface-2); color: var(--text-2);
   font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .np-memo-compose .stamp.is-on {
   background: var(--accent-soft); color: var(--accent);
@@ -1511,7 +1528,7 @@ button.badge.np-tag::before { content: "#"; opacity: .55; margin-right: 1px; }
   border-radius: 9px;
   border: 1px solid var(--line);
   background: var(--surface-2);
-  outline: none; font-size: 13px;
+  outline: none; font-size: 16px;
 }
 .np-memo-compose input:focus { background: #fff; border-color: rgba(79, 70, 229, .45); }
 .np-memo-compose .send {
@@ -1816,3 +1833,34 @@ body.sheet-open .player { opacity: 0; pointer-events: none; transition: opacity 
   color: var(--text-2);
 }
 .ttrk.is-on { background: var(--text); color: #fff; }
+
+/* ───────── 메모 시트 (재생 화면 `메모` 칩) ───────── */
+.ns { display: flex; flex-direction: column; gap: 2px; }
+.ns-head {
+  position: sticky; top: 0; z-index: 4;
+  margin: 0 -4px 4px; padding: 4px 4px 6px;
+  background: var(--surface);
+}
+.ns-seg { margin: 0 0 6px; }
+.ns-seg button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.ns-num {
+  font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums;
+  color: var(--faint);
+  background: var(--fill);
+  border-radius: 999px; padding: 1px 5px;
+}
+.ns-seg button.is-on .ns-num { color: var(--text-2); background: var(--surface-2); }
+.ns-compose-wrap[hidden] { display: none; }
+.ns-compose-wrap .np-lyricbar { border-top: 0; padding: 0 0 4px; margin-top: 0; }
+.ns-list { display: flex; flex-direction: column; }
+.ns-list .memo-card { margin-bottom: 6px; }
+.ns-list .memo-card .memo { padding: 2px 0 0; }
+.ns-empty {
+  padding: 34px 10px; text-align: center;
+  font-size: 12.5px; line-height: 1.7; color: var(--faint);
+}
+.ns-count { padding: 2px 4px 8px; font-size: 11px; color: var(--faint); }
+
+/* iOS Safari는 16px 미만 input/textarea/select에 포커스하면 화면을 확대한다
+   (확대되면 오른쪽 `남기기` 버튼이 화면 밖으로 밀린다) — 앱의 모든 입력을 16px로 통일한다 */
+input, textarea, select { font-size: 16px !important; }
