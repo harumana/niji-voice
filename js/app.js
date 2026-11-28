@@ -2917,7 +2917,7 @@ function openSettings() {
       <p class="hint">공유 메모·태그는 드라이브의 <b>${META_NAME}</b> 파일에 저장되어, 같은 드라이브를 연결한 사람과 함께 볼 수 있어요.</p>
     </div>
 
-    <p class="note" style="text-align:center;margin-top:18px">NIJI VOICE · PWA v1.1 · build 121</p>
+    <p class="note" style="text-align:center;margin-top:18px">NIJI VOICE · PWA v1.1 · build 122</p>
   `, { tall: true });
 
   db.audioUsage().then((u) => {
@@ -3386,6 +3386,8 @@ function updateStampUI() {
   el.dataset.t = t == null ? '' : String(t);
   el.textContent = memoStampLabel(pin);
   el.classList.toggle('is-all', t == null);
+  el.setAttribute('aria-label', `메모 시간: ${memoStampLabel(pin)}`);
+  el.title = t == null ? '전체 메모 — 누르면 구간 시간으로' : '구간 시간 — 누르면 ‘전체’로';
 }
 
 /** 가사·대사 화면 아래에 붙는 한 줄 메모 입력 바 */
@@ -3472,7 +3474,7 @@ function bindPanelDrag(body) {
   if (!drag || !panel || !npEl) return;
 
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-  const minH = 46;
+  const minH = 108; // 가사 화면의 아래 메모 입력 바(+'자막 편집' 줄)가 잘리지 않는 높이
   // 커버가 이만큼보다 작아지지는 않는다 (가사·메모를 아무리 올려도)
   const artMin = () => Math.round(clamp(npEl.clientHeight * 0.3, 120, 200));
   const maxH = () => Math.max(minH + 40, npEl.clientHeight - artMin());
