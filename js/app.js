@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 158;
+const APP_BUILD = 159;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -2499,6 +2499,17 @@ function seriesTileHTML(group) {
 }
 
 /** group the selected liver's voices into series, kept in year sections */
+/** 모아보기 정렬 — 'recent'(최근에 올라온 시리즈) · 'name'(이름순) · 'count'(보이스 많은 순) */
+function seriesSortMode() {
+  return ['name', 'count', 'recent'].includes(personal.seriesSort) ? personal.seriesSort : 'recent';
+}
+
+function groupLatest(group) {
+  let best = '';
+  for (const f of group.files) if ((f.modifiedTime || '') > best) best = f.modifiedTime || '';
+  return best;
+}
+
 function collectionGroups(liver) {
   const units = unitNames();
   const files = units.has(liver)
@@ -2519,12 +2530,26 @@ function collectionGroups(liver) {
     if (an !== bn) return an ? -1 : 1;   // 연도 미분류는 맨 끝으로
     return String(a).localeCompare(String(b), 'ko');
   });
-  const byYear = yearKeys.map((year) => ({
-    year,
-    groups: [...years.get(year).values()]
-      .map((g) => ({ ...g, files: g.files.slice().sort((a, b) => displayName(a.name).localeCompare(displayName(b.name), 'ko', { numeric: true })) }))
-      .sort((a, b) => a.title.localeCompare(b.title, 'ko', { numeric: true })),
-  }));
+  const mode = seriesSortMode();
+  const sortGroups = (list) => {
+    const withFiles = list.map((g) => ({
+      ...g,
+      files: g.files.slice().sort((a, b) => displayName(a.name).localeCompare(displayName(b.name), 'ko', { numeric: true })),
+    }));
+    if (mode === 'count') return withFiles.sort((a, b) => b.files.length - a.files.length
+      || a.title.localeCompare(b.title, 'ko', { numeric: true }));
+    if (mode === 'recent') return withFiles.sort((a, b) => groupLatest(b).localeCompare(groupLatest(a))
+      || a.title.localeCompare(b.title, 'ko', { numeric: true }));
+    return withFiles.sort((a, b) => a.title.localeCompare(b.title, 'ko', { numeric: true }));
+  };
+  // 최근순일 때는 연도를 최근 연도부터, 나머지는 연도 묶음을 그대로 둔다
+  const orderedYears = mode === 'recent' ? yearKeys.slice().sort((a, b) => {
+    const ay = /^\d{4}$/.test(a), by = /^\d{4}$/.test(b);
+    if (ay && by) return b.localeCompare(a);
+    if (ay !== by) return ay ? -1 : 1;
+    return 0;
+  }) : yearKeys;
+  const byYear = orderedYears.map((year) => ({ year, groups: sortGroups([...years.get(year).values()]) }));
   return { byYear, groups: byYear.flatMap((s) => s.groups) };
 }
 
@@ -2657,7 +2682,11 @@ function renderThemeDetail(tag) {
 
 function renderThemeIndex() {
   const area = $('#listArea');
-  const themes = themeIndex();
+  const mode = seriesSortMode();
+  const themes = themeIndex().slice().sort((a, b) => {
+    if (mode === 'name') return a[0].localeCompare(b[0], 'ko', { numeric: true });
+    return 0;   // 보이스 많은 순: themeIndex가 이미 그 순서
+  });
   $('#axisSlot').innerHTML = axisBar();
   area.innerHTML = (themes.length
       ? `<div class="col-grid">${themes.map(([tag, files]) => themeTileHTML(tag, files)).join('')}</div>`
@@ -5506,16 +5535,26 @@ function openQueue() {
 /* sleep timer */
 function openSortSheet() {
   ui.sheet = 'sort';
-  const row = (key, label) => `<button type="button" class="act-item ${state.sort === key ? 'is-on' : ''}" data-act="sort" data-sort="${key}">
-    <span class="ai"><svg><use href="${state.sort === key ? '#i-check' : '#i-sort'}"/></svg></span>
+  const collection = state.view === 'folders';
+  const cur = collection ? seriesSortMode() : state.sort;
+  const row = (key, label) => `<button type="button" class="act-item ${cur === key ? 'is-on' : ''}" data-act="sort" data-sort="${key}">
+    <span class="ai"><svg><use href="${cur === key ? '#i-check' : '#i-sort'}"/></svg></span>
     <span class="al">${label}</span>
-    ${state.sort === key ? '<span class="av">선택됨</span>' : ''}
+    ${cur === key ? '<span class="av">선택됨</span>' : ''}
   </button>`;
-  const body = openSheet('정렬', row('recent', '최신순') + row('name', '이름순'));
+  const body = openSheet('정렬', collection
+    ? row('recent', '최근에 올라온 순') + row('name', '이름순') + row('count', '보이스 많은 순')
+    : row('recent', '최신순') + row('name', '이름순'));
   body.addEventListener('click', (e) => {
     const b = e.target.closest('[data-act="sort"]');
     if (!b) return;
-    state.sort = b.dataset.sort === 'name' ? 'name' : 'recent';
+    const key = b.dataset.sort;
+    if (collection) {
+      personal.seriesSort = ['name', 'count', 'recent'].includes(key) ? key : 'recent';
+      saveJSON(PERSONAL_KEY, personal);
+    } else {
+      state.sort = key === 'name' ? 'name' : 'recent';
+    }
     closeSheet();
     renderList();
   });
