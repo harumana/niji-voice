@@ -914,11 +914,15 @@ async function applyTreeChanges(changes, { rootId }) {
   }
 
   // 3) 새로 들어왔거나 옮겨 온 폴더는 그 안까지 한 번 훑어 채운다
+  //    한 번에 너무 많은 폴더가 옮겨 오면 전체 스캔 한 번이 더 싸다
+  if (rescanFolders.size > 8) return { fallback: true };
+  const covered = new Set();
   for (const fid of rescanFolders) {
-    if (!folderMap.has(fid) || fid === rootId) continue;
+    if (!folderMap.has(fid) || fid === rootId || covered.has(fid)) continue;
     let sub = null;
     try { sub = await drive.tree(fid, { skipFolder: skipFolderFilter }); } catch { continue; }
     for (const f of sub.folders) {
+      covered.add(f.id);
       const had = folderMap.has(f.id);
       folderMap.set(f.id, { id: f.id, name: f.name, parentId: f.parentId, driveId: f.driveId || null });
       if (had) updated += 1; else added += 1;
@@ -995,6 +999,10 @@ async function syncIncrementally() {
       return { ok: true, added: 0, updated: 0, removed: 0, changed: 0, invalidated: 0, total: 0 };
     }
     const stat = await applyTreeChanges(changes, { rootId: settings.rootId });
+    if (stat.fallback) {
+      // 폴더가 많이 옮겨졌다 — 토큰은 그대로 두고 전체 스캔으로 넘긴다
+      return { ok: false, reason: 'many-folders' };
+    }
     saveChangeState(startPageToken || saved.token, saved.driveId || driveIdInTree({ files: state.files, folders: state.folders }));
     return { ok: true, ...stat };
   } catch (e) {
