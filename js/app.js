@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 141;
+const APP_BUILD = 142;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -2225,9 +2225,10 @@ function unitsFromPath(f, liverNorms = null, parsed = null) {
     if (!n || n.length < 2) continue;
     if (norms.has(n) || (bare && norms.has(bare))) continue;          // 개인 라이버 이름
     if (/^(ボイスドラマ|보이스드라마|원본백업|기타|その他)$/.test(bare)) continue;
-    const known = UNIT_MEMBERS.some((e) => e.keys.some((k) => { const kn = normName(k); return kn && (kn === n || n.includes(kn)); }));
-    if (!known && !manyLivers) continue;   // 확신이 없는 폴더는 유닛에 넣지 않는다 (미분류로 둔다)
-    const name = unitCanonical(cand);
+    const table = UNIT_MEMBERS.find((e) => e.keys.some((k) => { const kn = normName(k); return kn && (kn === n || n.includes(kn)); }));
+    if (!table && !manyLivers) continue;   // 확신이 없는 폴더는 유닛에 넣지 않는다 (미분류로 둔다)
+    // 표에 있는 이름이 폴더명에 들어 있으면 표의 표시 이름을 쓴다 ('…ほしの学園文化祭' → すぷれあ)
+    const name = table ? table.name : unitCanonical(cand);
     if (name && !out.includes(name)) out.push(name);
   }
   return out;
