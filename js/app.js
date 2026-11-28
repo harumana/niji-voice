@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 179;
+const APP_BUILD = 180;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -16,6 +16,8 @@ const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SETTINGS_KEY = 'niji.settings';
 const PERSONAL_KEY = 'niji.personal';
+/** 정렬 이름 — 정렬 시트와 목록 머리에 같이 쓴다 */
+const SORT_LABELS = { recent: '최신순', name: '이름순', history: '최근 들은 순', frequent: '자주 들은 순' };
 
 function toast(msg, { err = false, ms = 2400 } = {}) {
   const host = $('#toasts');
@@ -450,14 +452,17 @@ if (settings.rootId && !isValidDriveId(settings.rootId)) {
   saveJSON(SETTINGS_KEY, settings);
 }
 const personal = Object.assign(
-  { nickname: '게스트', nicknamesByEmail: {}, lastEmail: '', favorites: {}, playlists: [], notesSeenAt: 0, lastFileId: null, lastLiver: null },
+  { nickname: '게스트', nicknamesByEmail: {}, lastEmail: '', favorites: {}, playlists: [], notesSeenAt: 0, lastFileId: null, lastLiver: null, positions: {}, playHistory: {}, resumePlayback: true },
   loadJSON(PERSONAL_KEY, {})
 );
 if (!personal.nicknamesByEmail || typeof personal.nicknamesByEmail !== 'object') personal.nicknamesByEmail = {};
+if (!personal.positions || typeof personal.positions !== 'object') personal.positions = {};
+if (!personal.playHistory || typeof personal.playHistory !== 'object') personal.playHistory = {};
+if (typeof personal.resumePlayback !== 'boolean') personal.resumePlayback = true;
 
 const currentUserEmail = () => String(drive?.hint || personal.lastEmail || '').trim().toLowerCase();
 
-/* 즐겨찾기·재생목록은 기기가 아니라 구글 계정 기준 — 드라이브 개인 파일에도 함께 남긴다 */
+/* 즐겨찾기·재생목록·이어 듣기 위치·재생 기록은 기기가 아니라 구글 계정 기준 — 드라이브 개인 파일에도 함께 남긴다 */
 let personalPushTimer = null;
 function pushPersonalToCloud(force = false) {
   clearTimeout(personalPushTimer);
@@ -465,10 +470,26 @@ function pushPersonalToCloud(force = false) {
   const run = () => {
     personalPushTimer = null;
     if (!priv || !(drive?.connected || drive?.token)) return;
-    try { priv.setPersonal({ favorites: personal.favorites, favLivers: personal.favLivers || [], playlists: personal.playlists }); } catch {}
+    try {
+      priv.setPersonal({
+        favorites: personal.favorites,
+        favLivers: personal.favLivers || [],
+        playlists: personal.playlists,
+        positions: personal.positions || {},
+        playHistory: personal.playHistory || {},
+        resumePlayback: personal.resumePlayback !== false,
+      });
+    } catch {}
   };
   if (force) run();
   else personalPushTimer = setTimeout(run, 800);
+}
+
+/* 재생 기록·이어 듣기 위치는 자주 바뀌니 한 번에 묶어서 천천히 올린다 (45초) */
+let slowPushTimer = null;
+function scheduleSlowPush() {
+  if (slowPushTimer) return;   // 이미 예약돼 있으면 그대로 — 계속 듣는 동안 다시 쓰지 않는다
+  slowPushTimer = setTimeout(() => { slowPushTimer = null; pushPersonalToCloud(true); }, 45000);
 }
 
 function savePersonal(force = false) {
@@ -476,13 +497,14 @@ function savePersonal(force = false) {
   pushPersonalToCloud(force);
 }
 
-/** 드라이브에 남아 있던 이 계정의 즐겨찾기·재생목록을 화면 상태로 가져온다 */
+/** 드라이브에 남아 있던 이 계정의 즐겨찾기·재생목록·이어 듣기 위치·재생 기록을 화면 상태로 가져온다 */
 function applyPersonalFromCloud() {
   if (!priv) return false;
   if (personalPushTimer) return false;   // 아직 드라이브로 올리지 않은 방금의 변경이 있다
   const p = priv.personalOf?.();
   if (!p) return false;
-  const hasCloud = (p.personalAt || '') || Object.keys(p.favorites || {}).length || (p.favLivers || []).length || (p.playlists || []).length;
+  const hasCloud = (p.personalAt || '') || Object.keys(p.favorites || {}).length || (p.favLivers || []).length
+    || (p.playlists || []).length || Object.keys(p.positions || {}).length || Object.keys(p.playHistory || {}).length;
   if (!hasCloud) {
     // 이 계정으로 처음 — 지금 기기에 있는 것을 계정 쪽으로 올려 둔다
     pushPersonalToCloud(true);
@@ -491,6 +513,9 @@ function applyPersonalFromCloud() {
   personal.favorites = { ...(p.favorites || {}) };
   personal.favLivers = [...(p.favLivers || [])];
   personal.playlists = (p.playlists || []).map((x) => ({ ...x, fileIds: [...x.fileIds] }));
+  personal.positions = { ...(p.positions || {}) };
+  personal.playHistory = { ...(p.playHistory || {}) };
+  personal.resumePlayback = p.resumePlayback !== false;
   saveJSON(PERSONAL_KEY, personal);
   return true;
 }
@@ -553,7 +578,7 @@ const state = {
   folderMap: new Map(),
   view: 'all',
   search: '',
-  sort: personal.fileSort === 'name' ? 'name' : 'recent',
+  sort: ['name', 'history', 'frequent'].includes(personal.fileSort) ? personal.fileSort : 'recent',
   filters: { year: new Set(), liver: new Set(), tag: new Set() },
   openFilters: new Set(),
   filterBarOpen: false,
@@ -1273,18 +1298,37 @@ function filteredFiles() {
 
 function visibleFiles() {
   let list = filteredFiles().slice();
-  if (state.sort === 'name') {
-    // 화면에 보이는 제목 기준 — 숫자는 2 < 10 으로, 같은 시리즈 안은 트랙 번호 순
+  if (state.sort === 'name') list.sort(byDisplayName);
+  else if (state.sort === 'history') {
+    // 최근 들은 순 — 들은 적 없는 보이스는 뒤로, 같은 시각이면 이름순
+    const h = personal.playHistory || {};
     list.sort((a, b) => {
-      const c = displayTitleOf(a).localeCompare(displayTitleOf(b), 'ko', { numeric: true, sensitivity: 'base' });
-      if (c) return c;
-      const na = trackNoOf(a), nb = trackNoOf(b);
-      if (na && nb) return na.localeCompare(nb, 'ko', { numeric: true });
-      return displayName(a.name).localeCompare(displayName(b.name), 'ko', { numeric: true });
+      const ta = Number(h[a.id]?.lastAt) || 0;
+      const tb = Number(h[b.id]?.lastAt) || 0;
+      if (ta !== tb) return tb - ta;
+      return byDisplayName(a, b);
+    });
+  } else if (state.sort === 'frequent') {
+    // 자주 들은 순 — 기록이 같거나 없으면 이름순
+    const h = personal.playHistory || {};
+    list.sort((a, b) => {
+      const ca = Number(h[a.id]?.count) || 0;
+      const cb = Number(h[b.id]?.count) || 0;
+      if (ca !== cb) return cb - ca;
+      return byDisplayName(a, b);
     });
   }
   else list.sort((a, b) => String(b.createdTime || '').localeCompare(String(a.createdTime || '')));
   return list;
+}
+
+/** 이름순 비교 — 화면에 보이는 제목 기준(숨자는 2 < 10), 같은 시리즈 안은 트랙 번호 순 */
+function byDisplayName(a, b) {
+  const c = displayTitleOf(a).localeCompare(displayTitleOf(b), 'ko', { numeric: true, sensitivity: 'base' });
+  if (c) return c;
+  const na = trackNoOf(a), nb = trackNoOf(b);
+  if (na && nb) return na.localeCompare(nb, 'ko', { numeric: true });
+  return displayName(a.name).localeCompare(displayName(b.name), 'ko', { numeric: true });
 }
 
 function isFav(id) { return !!personal.favorites[id]; }
@@ -1646,7 +1690,7 @@ function renderListInner() {
     return;
   }
 
-  const sortLabel = state.sort === 'name' ? '이름순' : '최신순';
+  const sortLabel = SORT_LABELS[state.sort] || SORT_LABELS.recent;
   const summary = filterSummary();
   area.innerHTML = listHead(
     `${files.length}개 파일${summary ? ` · ${esc(summary)}` : ''} · ${sortLabel}`,
@@ -2909,6 +2953,7 @@ function renderSeriesDetail(groups) {
   const cov = coverInfoFor(coverFile);
   const liver = group.liver || state.collectionLiver || '';
 
+  const resume = seriesResumeOf(group.files);
   area.innerHTML = `
     <div class="sd-bar">
       <button type="button" class="sd-ico back" data-act="close-series" aria-label="뒤로"><svg><use href="#i-chevron"/></svg></button>
@@ -2925,7 +2970,10 @@ function renderSeriesDetail(groups) {
     </div>
     <h2 class="sd-title">${esc(group.title)}</h2>
     <div class="sd-meta">${group.files.length}개 보이스${group.year ? ` · ${esc(group.year)}` : ''}</div>
-    <button type="button" class="sd-play" data-act="series-play"><svg><use href="#i-play"/></svg>전체 재생</button>
+    <button type="button" class="sd-play${resume ? ' has-resume' : ''}" data-act="series-play"><svg><use href="#i-play"/></svg>전체 재생</button>
+    ${resume ? `<button type="button" class="sd-resume" data-act="series-resume" data-id="${esc(resume.file.id)}" data-t="${resume.t}">
+      <svg><use href="#i-play"/></svg><span>이어 듣기 · ${esc(resumeLabelOf(resume))}</span>
+    </button>` : ''}
     <div class="sd-tracks">${group.files.map((f) => cardHTML(f)).join('')}</div>
   `;
   $('#listFoot').textContent = '';
@@ -3569,7 +3617,14 @@ function toastProgress(label) {
 function initPlayer() {
   player = new Player($('#audio'), {
     resolve: resolveTrack,
-    onState: (st) => { updatePlayerUI(st); saveSession(st.isPlaying !== sessionLastPlaying); sessionLastPlaying = st.isPlaying; },
+    resumeFor: (file) => resumePointOf(file),
+    onTrackEnd: (file) => {
+      if (!file?.id) return;
+      if (playSession.id === file.id && !playSession.counted) countPlay(file.id);
+      storePosition(file.id, 0, 0);   // 끝까지 들었으니 다음엔 처음부터
+      saveSession(true);
+    },
+    onState: (st) => { trackPlayback(st); updatePlayerUI(st); saveSession(st.isPlaying !== sessionLastPlaying); sessionLastPlaying = st.isPlaying; },
     onError: (e) => toast(e?.message || '재생 중 문제가 생겼어요.', { err: true }),
   });
 
@@ -3620,6 +3675,98 @@ function saveSession(force = false) {
     rate: player.rate || 1,
     queue: (player.queue.length ? player.queue : [player.current]).map(sessionFileOf),
   });
+}
+
+/* ── 보이스별 이어 듣기 · 재생 기록 ── */
+const RESUME_MIN = 5;        // 이보다 뒤에 적어 둔 자리가 있어야 이어 듣는다
+const PLAY_COUNT_AT = 10;    // 이만큼 들으면 '들은 것'으로 센다
+const POSITION_WRITE_MS = 4000;
+let positionStampAt = 0;
+let playSession = { id: null, counted: false };
+
+const positionsOf = () => (personal.positions || (personal.positions = {}));
+const historyOf = () => (personal.playHistory || (personal.playHistory = {}));
+
+/** 저장해 둔 이어 듣기 자리(초) — 설정이 꺼져 있거나 자리가 앞쪽이면 0 */
+function resumePointOf(file) {
+  if (!file || personal.resumePlayback === false) return 0;
+  const t = Number(positionsOf()[file.id]) || 0;
+  return t > RESUME_MIN ? t : 0;
+}
+
+/** 듣던 자리를 적어 둔다 — 끝(3초 이내)에 닿았거나 너무 앞이면 지운다 */
+function storePosition(fileId, seconds, duration) {
+  if (!fileId) return;
+  const t = Number(seconds) || 0;
+  const d = Number(duration) || 0;
+  const pos = positionsOf();
+  const before = Number(pos[fileId]) || 0;
+  if (t < RESUME_MIN || (d > 0 && d - t <= 3)) {
+    if (!(fileId in pos)) return;
+    delete pos[fileId];
+  } else {
+    if (Math.abs(t - before) < 1) return;
+    pos[fileId] = Math.round(t * 10) / 10;
+  }
+  // 이어 듣기 바로가기가 '마지막에 들은 트랙'을 고를 수 있게 시각도 함께 남긴다
+  const h = historyOf();
+  const prev = h[fileId];
+  h[fileId] = { count: Number(prev?.count) || 0, lastAt: Date.now() };
+  saveJSON(PERSONAL_KEY, personal);
+  scheduleSlowPush();
+}
+
+/** 재생 기록 — 한 번의 재생 세션에 한 번만 센다 */
+function countPlay(fileId) {
+  if (!fileId) return;
+  playSession.counted = true;
+  const h = historyOf();
+  const prev = h[fileId] || { count: 0, lastAt: 0 };
+  h[fileId] = { count: Math.min(9999, (Number(prev.count) || 0) + 1), lastAt: Date.now() };
+  saveJSON(PERSONAL_KEY, personal);
+  scheduleSlowPush();
+}
+
+/** 재생 상태를 받아 위치·재생 기록을 적는다 (timeupdate마다 불린다) */
+function trackPlayback(st) {
+  const file = st.current;
+  if (!file) { playSession = { id: null, counted: false }; return; }
+  if (playSession.id !== file.id) playSession = { id: file.id, counted: false };
+  const t = Number(st.currentTime) || 0;
+  const d = Number(st.duration) || 0;
+
+  if (!playSession.counted) {
+    const nearEnd = d > 0 && t > 3 && d - t <= 3;
+    if (t >= PLAY_COUNT_AT || nearEnd) countPlay(file.id);
+  }
+
+  const now = Date.now();
+  const moved = Math.abs(t - (Number(positionsOf()[file.id]) || 0)) >= 1;
+  const due = st.isPlaying ? now - positionStampAt >= POSITION_WRITE_MS : moved;
+  if (t > 0 && d > 0 && t < d && moved && due) {
+    positionStampAt = now;
+    storePosition(file.id, t, d);
+  }
+}
+
+/** 이 시리즈에서 마지막으로 듣던 트랙 — 저장된 자리가 있을 때만 */
+function seriesResumeOf(files) {
+  if (!Array.isArray(files) || files.length < 2 || personal.resumePlayback === false) return null;
+  const pos = personal.positions || {};
+  const h = personal.playHistory || {};
+  let best = null;
+  for (const f of files) {
+    const t = Number(pos[f.id]) || 0;
+    if (t <= RESUME_MIN) continue;
+    const at = Number(h[f.id]?.lastAt) || 0;
+    if (!best || at > best.at) best = { file: f, t, at };
+  }
+  return best;
+}
+
+function resumeLabelOf(info) {
+  const no = trackNoOf(info.file);
+  return `${no ? `${no}트랙` : displayTitleOf(info.file)} ${fmtTime(info.t)}`;
 }
 
 const uiLast = { id: null, title: '', sub: '', thumb: '', flags: '', playKey: '', npArt: '' };
@@ -3954,6 +4101,11 @@ function openSettings() {
             <label class="set-l" for="setAutoSync"><b>열 때 목록 다시 받기</b><span>앱을 열면 드라이브에서 목록을 새로 받아와요.<br>꺼 두면 저장해 둔 목록을 그대로 써요.</span></label>
             <label class="switchrow" style="flex:0 0 auto"><input type="checkbox" id="setAutoSync" ${personal.autoSync ? 'checked' : ''} data-instant="1" /></label>
           </div>
+          <div class="set-hr"></div>
+          <div class="set-row">
+            <label class="set-l" for="setResume"><b>보이스 이어 듣기</b><span>듣던 자리에서 이어서 재생해요.<br>끄면 항상 처음부터 재생해요.</span></label>
+            <label class="switchrow" style="flex:0 0 auto"><input type="checkbox" id="setResume" ${personal.resumePlayback !== false ? 'checked' : ''} /></label>
+          </div>
         </div>
       </section>
 
@@ -4051,7 +4203,7 @@ function openSettings() {
         <details class="set-acc">
           <summary>정보<span class="acc-sub">개인정보·버전</span></summary>
           <div class="acc-in">
-            <p class="set-hint">음원·자막·메모는 이 브라우저와 내 Google 드라이브에만 있고, 서버로 보내지 않아요. 즐겨찾기·재생목록·나만 보기 메모는 내 드라이브의 개인 파일에 저장돼서 다른 기기에서 로그인해도 그대로 이어져요.</p>
+            <p class="set-hint">음원·자막·메모는 이 브라우저와 내 Google 드라이브에만 있고, 서버로 보내지 않아요. 즐겨찾기·재생목록·이어 듣기 위치·재생 기록·나만 보기 메모는 내 드라이브의 개인 파일에 저장돼서 다른 기기에서 로그인해도 그대로 이어져요.</p>
             <p class="set-hint">나만 보기 메모는 내 드라이브의 <b>${PRIVATE_META_NAME}</b> 에만 저장되고 다른 사람에게는 보이지 않아요. 공유 메모·태그는 <b>${META_NAME}</b> 에 저장되어 같은 드라이브를 연결한 사람과 함께 봐요.</p>
             <p class="set-hint" style="margin-top:14px">NIJI VOICE ${APP_VERSION} · build ${APP_BUILD}</p>
           </div>
@@ -4075,11 +4227,19 @@ function openSettings() {
   });
 
   body.addEventListener('change', (e) => {
-    // 목록 새로고침 스위치는 누르는 즉시 저장한다 — 저장 버튼을 안 눌러 되돌아가던 문제
-    if (e.target.id !== 'setAutoSync') return;
-    personal.autoSync = !!e.target.checked;
-    savePersonal();
-    toast(personal.autoSync ? '열 때 목록을 새로 받아요' : '저장해 둔 목록을 그대로 써요');
+    // 스위치는 누르는 즉시 저장한다 — 저장 버튼을 안 눌러 되돌아가던 문제
+    const id = e.target.id;
+    if (id === 'setAutoSync') {
+      personal.autoSync = !!e.target.checked;
+      savePersonal();
+      toast(personal.autoSync ? '열 때 목록을 새로 받아요' : '저장해 둔 목록을 그대로 써요');
+      return;
+    }
+    if (id === 'setResume') {
+      personal.resumePlayback = !!e.target.checked;
+      savePersonal(true);
+      toast(personal.resumePlayback ? '듣던 자리에서 이어서 재생해요' : '항상 처음부터 재생해요');
+    }
   });
 
   body.addEventListener('click', (e) => {
@@ -5723,7 +5883,7 @@ function openSortSheet() {
   </button>`;
   const body = openSheet('정렬', collection
     ? row('recent', '최근에 올라온 순') + row('name', '이름순') + row('count', '보이스 많은 순')
-    : row('recent', '최신순') + row('name', '이름순'));
+    : row('recent', '최신순') + row('name', '이름순') + row('history', '최근 들은 순') + row('frequent', '자주 들은 순'));
   body.addEventListener('click', (e) => {
     const b = e.target.closest('[data-act="sort"]');
     if (!b) return;
@@ -5732,7 +5892,7 @@ function openSortSheet() {
       personal.seriesSort = ['name', 'count', 'recent'].includes(key) ? key : 'recent';
       savePersonal();
     } else {
-      state.sort = key === 'name' ? 'name' : 'recent';
+      state.sort = ['name', 'history', 'frequent'].includes(key) ? key : 'recent';
       personal.fileSort = state.sort;
       savePersonal();
     }
@@ -6376,6 +6536,14 @@ async function onListClick(e) {
     if (!list.length) { toast('재생할 보이스가 없어요.'); return; }
     player.playFiles(list, 0);
     toast(`${list.length}개 재생 시작`);
+    return;
+  }
+  if (act === 'series-resume') {
+    const f = fileById(action.dataset.id);
+    if (!f) { toast('이 보이스를 찾지 못했어요.', { err: true }); return; }
+    const t = Number(action.dataset.t) || 0;
+    playFile(f, { startAt: t });
+    toast(`${fmtTime(t)}부터 이어서 들을게요`);
     return;
   }
   if (act === 'offline-clear-all') {

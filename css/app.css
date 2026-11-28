@@ -1123,7 +1123,14 @@ body.selmode .btn-playall { opacity: 0; pointer-events: none; }
 }
 
 /* liver picker */
-.liver-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+/* 스크롤해도 라이버/유닛 탭·데뷔순은 위에 붙어 있게 — 행이 비치지 않도록 불투명 배경 */
+.liver-top {
+  position: sticky; top: 0; z-index: 3;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin: 0 -18px; padding: 8px 18px 9px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
 .liver-top .liverSeg { margin: 0; width: max-content; }
 .liver-sort {
   flex: 0 0 auto; display: inline-flex; align-items: center; gap: 3px;
@@ -1286,6 +1293,18 @@ body.selmode .btn-playall { opacity: 0; pointer-events: none; }
   font-size: 14px; font-weight: 700;
 }
 .sd-play svg { width: 14px; height: 14px; }
+.sd-play.has-resume { margin-bottom: 8px; }
+/* 보이스 드라마 이어 듣기 — 전체 재생 아래 한 줄 바로가기 */
+.sd-resume {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  width: calc(100% - 12px); margin: 0 6px 16px;
+  height: 38px; padding: 0 14px; border-radius: 12px;
+  background: var(--surface-2); border: 1px solid var(--line-2);
+  color: var(--text-2); font-size: 12.5px; font-weight: 650;
+}
+.sd-resume:active { background: var(--fill); }
+.sd-resume svg { width: 12px; height: 12px; flex: 0 0 auto; color: var(--accent); }
+.sd-resume span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sd-tracks { display: flex; flex-direction: column; gap: 2px; }
 .tile-play {
   position: absolute; inset: 0;

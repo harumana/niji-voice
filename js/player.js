@@ -7,11 +7,15 @@
 const SILENT_WAV = 'data:audio/wav;base64,UklGRrQBAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YZABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==';
 
 export class Player {
-  constructor(audio, { resolve, onState, onError } = {}) {
+  constructor(audio, { resolve, onState, onError, resumeFor, onTrackEnd } = {}) {
     this.audio = audio;
     this.resolve = resolve;
     this.onState = onState || (() => {});
     this.onError = onError || (() => {});
+    /** 저장해 둔 이어 듣기 위치(초)를 알려 주는 함수 */
+    this.resumeFor = resumeFor || null;
+    /** 한 트랙을 끝까지 들었을 때 알린다 (재생 기록·위치 초기화) */
+    this.onTrackEnd = onTrackEnd || (() => {});
     this.queue = [];
     this.index = -1;
     this.current = null;
@@ -106,7 +110,7 @@ export class Player {
     return this.load(files[startIndex], { startAt });
   }
 
-  async load(file, { startAt = 0, autoplay = true } = {}) {
+  async load(file, { startAt = 0, autoplay = true, resume = true } = {}) {
     if (!file) return;
     const token = ++this._token;
     this.current = file;
@@ -138,8 +142,14 @@ export class Player {
     this.loading = false;
     this._mediaMeta();
 
-    if (startAt > 0) {
-      const seek = () => { try { this.audio.currentTime = startAt; } catch {} };
+    // 시작 지점 — 명시한 자리(타임스탬프 이동)가 있으면 그곳, 없으면 저장해 둔 이어 듣기 자리
+    let from = startAt > 0 ? Number(startAt) : 0;
+    if (!from && resume) from = this._resumeAt(file);
+    if (from > 0) {
+      const seek = () => {
+        try { this.audio.currentTime = from; } catch {}
+        this.emit();
+      };
       if (this.audio.readyState >= 1) seek();
       else this.audio.addEventListener('loadedmetadata', seek, { once: true });
     }
@@ -152,6 +162,17 @@ export class Player {
       }
     }
     this.emit();
+  }
+
+  /** 이어 듣기 — 저장된 자리가 있으면 거기서부터 */
+  _resumeAt(file) {
+    if (!this.resumeFor) return 0;
+    try {
+      const t = Number(this.resumeFor(file));
+      return Number.isFinite(t) && t > 0 ? t : 0;
+    } catch {
+      return 0;
+    }
   }
 
   toggle() {
@@ -199,7 +220,7 @@ export class Player {
       }
     }
     this.index = idx;
-    this.load(this.queue[idx]);
+    this.load(this.queue[idx], { resume: false });
     return true;
   }
 
@@ -209,16 +230,19 @@ export class Player {
     let idx = this.index - 1;
     if (idx < 0) idx = this.queue.length - 1;
     this.index = idx;
-    this.load(this.queue[idx]);
+    this.load(this.queue[idx], { resume: false });
   }
 
   _ended() {
+    const done = this.current;
     if (this.repeat === 'one') {
+      try { this.onTrackEnd(done); } catch {}
       this.seek(0);
       const pr = this.audio.play();
       if (pr?.catch) pr.catch(() => {});
       return;
     }
+    try { this.onTrackEnd(done); } catch {}
     if (this.sleep.mode === 'track') {
       this.clearSleep();
       this.isPlaying = false;

@@ -835,7 +835,10 @@ export class SharedMeta {
 export const PRIVATE_META_NAME = '_niji_voice_private.json';
 
 function emptyPrivate() {
-  return { version: 1, updatedAt: '', notes: {}, favorites: {}, favLivers: [], playlists: [], personalAt: '' };
+  return {
+    version: 1, updatedAt: '', notes: {}, favorites: {}, favLivers: [], playlists: [],
+    positions: {}, playHistory: {}, resumePlayback: true, personalAt: '',
+  };
 }
 
 function normalizePrivate(raw) {
@@ -858,6 +861,23 @@ function normalizePrivate(raw) {
         fileIds: Array.isArray(p.fileIds) ? [...new Set(p.fileIds.filter(Boolean).map(String))] : [],
       }));
   }
+  // 보이스별 이어 듣기 위치(초) — 0 이하·숫자가 아닌 값은 버린다
+  if (raw.positions && typeof raw.positions === 'object') {
+    for (const [k, v] of Object.entries(raw.positions)) {
+      const n = Number(v);
+      if (Number.isFinite(n) && n > 0) out.positions[String(k)] = Math.round(n * 10) / 10;
+    }
+  }
+  // 재생 기록 — 최근 들은 순·자주 들은 순 정렬에 쓴다
+  if (raw.playHistory && typeof raw.playHistory === 'object') {
+    for (const [k, v] of Object.entries(raw.playHistory)) {
+      if (!v || typeof v !== 'object') continue;
+      const count = Math.max(0, Math.floor(Number(v.count) || 0));
+      const lastAt = Number(v.lastAt) || 0;
+      if (count || lastAt) out.playHistory[String(k)] = { count, lastAt };
+    }
+  }
+  if (raw.resumePlayback === false) out.resumePlayback = false;
   if (raw.notes && typeof raw.notes === 'object') {
     for (const [k, v] of Object.entries(raw.notes)) {
       if (!Array.isArray(v)) continue;
@@ -927,11 +947,17 @@ export class PrivateNotes {
       out.favorites = { ...this.data.favorites };
       out.favLivers = [...(this.data.favLivers || [])];
       out.playlists = this.data.playlists.map((p) => ({ id: p.id, name: p.name, fileIds: [...p.fileIds] }));
+      out.positions = { ...(this.data.positions || {}) };
+      out.playHistory = { ...(this.data.playHistory || {}) };
+      out.resumePlayback = this.data.resumePlayback !== false;
       out.personalAt = mine;
     } else {
       this.data.favorites = { ...out.favorites };
       this.data.favLivers = [...(out.favLivers || [])];
       this.data.playlists = out.playlists.map((p) => ({ id: p.id, name: p.name, fileIds: [...p.fileIds] }));
+      this.data.positions = { ...(out.positions || {}) };
+      this.data.playHistory = { ...(out.playHistory || {}) };
+      this.data.resumePlayback = out.resumePlayback !== false;
       this.data.personalAt = out.personalAt || '';
     }
     for (const [fileId, notes] of Object.entries(this.data.notes)) {
@@ -979,17 +1005,20 @@ export class PrivateNotes {
     return this._saving;
   }
 
-  /** 이 계정의 즐겨찾기·재생목록 (드라이브 개인 파일에 함께 보관) */
+  /** 이 계정의 즐겨찾기·재생목록·이어 듣기 위치·재생 기록 (드라이브 개인 파일에 함께 보관) */
   personalOf() {
     return {
       favorites: { ...(this.data.favorites || {}) },
       favLivers: [...(this.data.favLivers || [])],
       playlists: (this.data.playlists || []).map((p) => ({ ...p, fileIds: [...p.fileIds] })),
+      positions: { ...(this.data.positions || {}) },
+      playHistory: { ...(this.data.playHistory || {}) },
+      resumePlayback: this.data.resumePlayback !== false,
       personalAt: this.data.personalAt || '',
     };
   }
 
-  setPersonal({ favorites, playlists } = {}) {
+  setPersonal({ favorites, playlists, positions, playHistory, resumePlayback } = {}) {
     const favs = {};
     for (const [k, v] of Object.entries(favorites || {})) if (v) favs[String(k)] = true;
     const lists = (playlists || []).map((p) => ({
@@ -997,9 +1026,24 @@ export class PrivateNotes {
       name: String(p.name || '재생목록').slice(0, 40),
       fileIds: [...new Set((p.fileIds || []).filter(Boolean).map(String))],
     }));
+    const pos = {};
+    for (const [k, v] of Object.entries(positions || {})) {
+      const n = Number(v);
+      if (Number.isFinite(n) && n > 0) pos[String(k)] = Math.round(n * 10) / 10;
+    }
+    const hist = {};
+    for (const [k, v] of Object.entries(playHistory || {})) {
+      if (!v || typeof v !== 'object') continue;
+      const count = Math.max(0, Math.floor(Number(v.count) || 0));
+      const lastAt = Number(v.lastAt) || 0;
+      if (count || lastAt) hist[String(k)] = { count, lastAt };
+    }
     return this.commit((d) => {
       d.favorites = favs;
       d.playlists = lists;
+      d.positions = pos;
+      d.playHistory = hist;
+      d.resumePlayback = resumePlayback !== false;
       d.personalAt = new Date().toISOString();
     });
   }
