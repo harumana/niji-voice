@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 164;
+const APP_BUILD = 165;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -1414,6 +1414,14 @@ function openFilterSheet() {
 }
 
 function renderControlbar() {
+  const sel = $('#btnSelectMode');
+  if (sel) {
+    sel.hidden = state.view !== 'all';
+    sel.classList.toggle('is-on', !!state.selectMode);
+    const label = state.selectMode ? '선택 해제' : '선택';
+    sel.setAttribute('aria-label', label);
+    sel.setAttribute('title', label);
+  }
   const ft = $('#btnFilterToggle');
   if (ft) ft.hidden = state.view === 'folders';
   const play = $('#btnPlayAll');
@@ -1546,6 +1554,8 @@ function renderListInner() {
   const foot = $('#listFoot');
   foot.innerHTML = '';
   renderTabs();
+  // 전체 보기에서도 모아보기처럼 보기 방식 토글을 윗줄에 올린다
+  if (state.view === 'all' && ax) ax.innerHTML = folderToggleInline();
 
   if (state.view === 'playlists') return renderPlaylists();
   if (state.view === 'folders') return renderCollection();
@@ -1583,7 +1593,7 @@ function renderListInner() {
   const summary = filterSummary();
   area.innerHTML = listHead(
     `${files.length}개 파일${summary ? ` · ${esc(summary)}` : ''} · ${sortLabel}`,
-    `<span class="listhead-acts">${folderToggleInline()}<button type="button" class="mini" data-act="select-mode">${state.selectMode ? '선택 해제' : '선택'}</button></span>`
+    ''
   ) + files.map((f) => cardHTML(f)).join('');
   foot.textContent = '';
 }
@@ -2997,10 +3007,7 @@ function renderFolders() {
     .sort((a, b) => displayName(a.name).localeCompare(displayName(b.name), 'ko', { numeric: true }));
 
   const crumbHTML = `
-    <div class="listhead">
-      <span>폴더별 보기</span>
-      <span class="listhead-acts">${folderToggleInline()}<button type="button" class="mini" data-act="select-mode">${state.selectMode ? '선택 해제' : '선택'}</button></span>
-    </div>
+    <div class="listhead"><span>폴더별 보기</span></div>
     <div class="crumbs">
       <button data-act="go-root">NIJI VOICE</button>
       ${crumbs.map((c) => `<span class="sep">›</span><button data-act="go-folder" data-id="${esc(c.id)}">${esc(c.name)}</button>`).join('')}
@@ -5877,6 +5884,7 @@ async function refreshCurrentView() {
     else openSettings();
   });
 
+  on('#btnSelectMode', 'click', toggleSelectMode);
   on('#btnSort', 'click', openSortSheet);
   on('#btnOffline', 'click', () => {
     state.offlineOnly = !state.offlineOnly;

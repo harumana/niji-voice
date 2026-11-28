@@ -284,6 +284,7 @@ input, textarea, select { font: inherit; color: inherit; letter-spacing: inherit
 .btn-playall svg { width: 13px; height: 13px; }
 .btn-playall:active { transform: scale(.98); }
 .cbar-axis { margin-right: auto; min-width: 0; }
+.controlbar .mini-seg button { height: 30px; padding: 0 9px; font-size: 12px; }
 .cbar-axis:empty { display: none; }
 .cbar-tools { display: flex; align-items: center; gap: 2px; margin-left: auto; }
 /* 전체 재생 — 셔플 옆 재생 버튼 */
