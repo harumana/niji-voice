@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 169;
+const APP_BUILD = 170;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -5116,6 +5116,7 @@ function openNowPlaying() {
         <div class="np-times"><span id="npCur">00:00</span><span id="npDur">-00:00</span></div>
       </div>
       <div class="np-ctrl">
+        <button type="button" class="np-shuf ${player.shuffle ? 'is-on' : ''}" id="npShuffle" data-act="np-shuffle" aria-label="셔플"><svg><use href="#i-shuffle"/></svg></button>
         <button type="button" data-act="np-prev" aria-label="이전 보이스"><svg><use href="#i-prev"/></svg></button>
         <button type="button" class="np-skip" data-act="np-back10" aria-label="10초 뒤로"><svg><use href="#i-back10"/></svg></button>
         <button type="button" class="np-play" id="npPlay" data-act="np-play" aria-label="재생/일시정지"><svg><use href="${player.isPlaying ? '#i-pause' : '#i-play'}"/></svg></button>
@@ -5124,7 +5125,6 @@ function openNowPlaying() {
       </div>
       <div class="np-pills">
         <button type="button" class="np-pill ${noteCountOf(file) ? 'is-on' : ''}" id="npNotes" data-act="np-notes" aria-label="이 보이스의 메모 보기"><svg><use href="#i-memo"/></svg><span class="np-note-label">메모${noteCountOf(file) ? ` ${noteCountOf(file)}` : ''}</span></button>
-        <button type="button" class="np-pill ${player.shuffle ? 'is-on' : ''}" id="npShuffle" data-act="np-shuffle"><svg><use href="#i-shuffle"/></svg>셔플</button>
         <button type="button" class="np-pill ${player.ab.a != null ? 'is-on' : ''}" id="npAB" data-act="np-ab">A–B</button>
         <button type="button" class="np-pill" id="npRate" data-act="np-rate">${rateLabel(player.rate)}</button>
         <button type="button" class="np-pill ${player.sleep.mode ? 'is-on' : ''}" id="npSleep" data-act="np-sleep"><svg><use href="#i-moon"/></svg>취침</button>
