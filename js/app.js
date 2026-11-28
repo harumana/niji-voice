@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 177;
+const APP_BUILD = 178;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -463,7 +463,7 @@ function pushPersonalToCloud(force = false) {
   clearTimeout(personalPushTimer);
   const run = () => {
     if (!priv || !(drive?.connected || drive?.token)) return;
-    try { priv.setPersonal({ favorites: personal.favorites, playlists: personal.playlists }); } catch {}
+    try { priv.setPersonal({ favorites: personal.favorites, favLivers: personal.favLivers || [], playlists: personal.playlists }); } catch {}
   };
   if (force) run();
   else personalPushTimer = setTimeout(run, 800);
@@ -479,13 +479,14 @@ function applyPersonalFromCloud() {
   if (!priv) return false;
   const p = priv.personalOf?.();
   if (!p) return false;
-  const hasCloud = (p.personalAt || '') || Object.keys(p.favorites || {}).length || (p.playlists || []).length;
+  const hasCloud = (p.personalAt || '') || Object.keys(p.favorites || {}).length || (p.favLivers || []).length || (p.playlists || []).length;
   if (!hasCloud) {
     // 이 계정으로 처음 — 지금 기기에 있는 것을 계정 쪽으로 올려 둔다
     pushPersonalToCloud(true);
     return false;
   }
   personal.favorites = { ...(p.favorites || {}) };
+  personal.favLivers = [...(p.favLivers || [])];
   personal.playlists = (p.playlists || []).map((x) => ({ ...x, fileIds: [...x.fileIds] }));
   saveJSON(PERSONAL_KEY, personal);
   return true;

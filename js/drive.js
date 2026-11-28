@@ -835,7 +835,7 @@ export class SharedMeta {
 export const PRIVATE_META_NAME = '_niji_voice_private.json';
 
 function emptyPrivate() {
-  return { version: 1, updatedAt: '', notes: {}, favorites: {}, playlists: [], personalAt: '' };
+  return { version: 1, updatedAt: '', notes: {}, favorites: {}, favLivers: [], playlists: [], personalAt: '' };
 }
 
 function normalizePrivate(raw) {
@@ -845,6 +845,9 @@ function normalizePrivate(raw) {
   out.personalAt = raw.personalAt || '';
   if (raw.favorites && typeof raw.favorites === 'object') {
     for (const [k, v] of Object.entries(raw.favorites)) if (v) out.favorites[String(k)] = true;
+  }
+  if (Array.isArray(raw.favLivers)) {
+    out.favLivers = [...new Set(raw.favLivers.filter(Boolean).map(String))];
   }
   if (Array.isArray(raw.playlists)) {
     out.playlists = raw.playlists
@@ -922,10 +925,12 @@ export class PrivateNotes {
     const mine = this.data.personalAt || '';
     if (mine && mine >= (out.personalAt || '')) {
       out.favorites = { ...this.data.favorites };
+      out.favLivers = [...(this.data.favLivers || [])];
       out.playlists = this.data.playlists.map((p) => ({ id: p.id, name: p.name, fileIds: [...p.fileIds] }));
       out.personalAt = mine;
     } else {
       this.data.favorites = { ...out.favorites };
+      this.data.favLivers = [...(out.favLivers || [])];
       this.data.playlists = out.playlists.map((p) => ({ id: p.id, name: p.name, fileIds: [...p.fileIds] }));
       this.data.personalAt = out.personalAt || '';
     }
@@ -978,6 +983,7 @@ export class PrivateNotes {
   personalOf() {
     return {
       favorites: { ...(this.data.favorites || {}) },
+      favLivers: [...(this.data.favLivers || [])],
       playlists: (this.data.playlists || []).map((p) => ({ ...p, fileIds: [...p.fileIds] })),
       personalAt: this.data.personalAt || '',
     };
