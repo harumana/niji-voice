@@ -284,28 +284,47 @@ export class Player {
   /* ── sleep timer ── */
   setSleep(mode) {
     clearInterval(this._sleepTimer);
+    this._sleepTimer = null;
     if (!mode) { this.clearSleep(); return; }
+    this._setVolume(1);
     if (mode === 'track') {
       this.sleep = { mode: 'track', endsAt: null };
     } else {
       const minutes = Number(mode);
       this.sleep = { mode: minutes, endsAt: Date.now() + minutes * 60_000 };
     }
-    this._sleepTimer = setInterval(() => {
-      if (this.sleep.endsAt && Date.now() >= this.sleep.endsAt) {
-        this.pause();
-        this.clearSleep();
-      } else {
-        this.emit();
-      }
-    }, 1000);
+    // 30초 전부터 서서히 줄어야 해서 0.5초마다 본다
+    this._sleepTimer = setInterval(() => this._sleepTick(), 500);
     this.emit();
+  }
+
+  /** 취침 타이머 — 끝나기 30초 전부터 볼륨을 서서히 줄여 멈춘다 */
+  _sleepTick() {
+    const { mode, endsAt } = this.sleep;
+    if (!mode) { clearInterval(this._sleepTimer); this._sleepTimer = null; return; }
+    if (mode === 'track' || !endsAt) { this.emit(); return; }
+    const left = (endsAt - Date.now()) / 1000;
+    if (left <= 0) {
+      this.pause();
+      this._setVolume(1);
+      this.clearSleep();
+      return;
+    }
+    this._setVolume(left <= 30 ? Math.max(0.02, left / 30) : 1);
+    this.emit();
+  }
+
+  _setVolume(v) {
+    const cur = Math.min(1, Math.max(0, Number(v) || 0));
+    if (Math.abs((this.audio.volume ?? 1) - cur) < 0.01) return;
+    try { this.audio.volume = cur; } catch {}
   }
 
   clearSleep() {
     clearInterval(this._sleepTimer);
     this._sleepTimer = null;
     this.sleep = { mode: null, endsAt: null };
+    this._setVolume(1);   // 페이드로 줄어든 볼륨은 되돌린다
     this.emit();
   }
 

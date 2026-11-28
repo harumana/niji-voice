@@ -1968,6 +1968,22 @@ body.sheet-drag .scrollmark { opacity: 0 !important; }
 .ns-title b { color: var(--text-2); font-weight: 700; }
 .ns-head .np-lyricbar { border-top: 0; padding: 0 0 4px; margin-top: 0; }
 
+/* 공유 시트 */
+.share-head { padding: 2px 2px 2px; }
+.share-kind { font-size: 10.5px; font-weight: 800; letter-spacing: .05em; color: var(--faint); }
+.share-name {
+  margin-top: 3px; font-size: 15px; font-weight: 700; letter-spacing: -.02em; color: var(--text);
+  line-height: 1.35; word-break: break-word;
+}
+.share-sub { margin-top: 3px; font-size: 11.5px; color: var(--muted); }
+.share-url {
+  margin: 12px 0 2px; padding: 10px 12px;
+  border-radius: 12px; background: var(--surface-2);
+  font-size: 11.5px; line-height: 1.5; color: var(--muted);
+  word-break: break-all;
+  user-select: text; -webkit-user-select: text;
+}
+
 /* 설정 화면 — 구역·카드·접기 */
 .sheet-body.is-setsheet { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
 .set-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 2px 18px 18px; }

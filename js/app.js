@@ -758,6 +758,7 @@ async function loadLive({ interactive = false, silent = false } = {}) {
     renderAll();
     lastMetaRefresh = Date.now();
     if (!silent) toast(`${state.files.length}개 파일을 불러왔어요`);
+    applyRoute();
     return true;
   } catch (e) {
     state.mode = 'live';
@@ -826,6 +827,7 @@ async function syncQuietly() {
     else { renderTabs(); renderList(); }
     renderHeader();
     scanCategoryLivers();
+    applyRoute();
   } catch (e) {
     if (e instanceof NeedsAuth) state.liveError = 'auth';
     if (!state.files.length) {
@@ -2600,7 +2602,7 @@ function seriesTileHTML(group) {
   const coverFile = group.files.find((f) => coverInfoFor(f)) || group.files[0];
   const cov = coverInfoFor(coverFile);
   const playing = group.files.some((f) => player?.current?.id === f.id);
-  return `<button type="button" class="tile ${playing ? 'is-playing' : ''}" data-act="open-series" data-title="${esc(group.title)}" data-ids="${esc(group.files.map((f) => f.id).join(','))}">
+  return `<button type="button" class="tile ${playing ? 'is-playing' : ''}" data-act="open-series" data-title="${esc(group.title)}" data-liver="${esc(group.liver || '')}" data-ids="${esc(group.files.map((f) => f.id).join(','))}">
     <span class="tile-cov">
       <span class="cov-box" data-cover="${esc(coverFile ? coverFile.id : '')}"${cov ? ' data-painted="1"' : ''}>${cov ? `<img src="${cov.thumb || cov.full}" alt="" loading="lazy" decoding="async" />` : `<span class="cov-fallback">${esc((group.title || '?').trim().charAt(0))}</span>`}</span>
       ${group.files.length > 1 ? `<span class="tile-badge">${group.files.length}</span>` : ''}
@@ -2946,7 +2948,7 @@ function renderSeriesDetail(groups) {
   if (idx < 0) idx = groups.findIndex((g) => g.title === state.openSeries.title);
   if (idx < 0) { state.openSeries = null; return renderCollection(); }
   const group = groups[idx];
-  state.openSeries = { title: group.title, ids: group.files.map((f) => f.id) };
+  state.openSeries = { title: group.title, ids: group.files.map((f) => f.id), liver: group.liver || state.collectionLiver || '' };
   const prev = groups[idx - 1] || null;
   const next = groups[idx + 1] || null;
   const coverFile = group.files.find((f) => coverInfoFor(f)) || group.files[0];
@@ -3064,6 +3066,9 @@ function openSeriesSheet() {
     <button type="button" class="act-item" data-act="s-play">
       <span class="ai"><svg><use href="#i-play"/></svg></span><span class="al">전체 재생</span>
     </button>
+    <button type="button" class="act-item" data-act="s-share">
+      <span class="ai"><svg><use href="#i-share"/></svg></span><span class="al">공유</span>
+    </button>
     <button type="button" class="act-item" data-act="s-offline">
       <span class="ai"><svg><use href="#i-download"/></svg></span><span class="al">오프라인 일괄 저장</span><span class="av">${files.length}개</span>
     </button>
@@ -3080,6 +3085,10 @@ function openSeriesSheet() {
     const act = b.dataset.act;
     const ids = files.map((f) => f.id);
     if (act === 's-play') { closeAllSheets(); player.playFiles(files, 0); toast(`${files.length}개 재생 시작`); }
+    if (act === 's-share') {
+      openShareSheet({ kind: 'series', title: state.openSeries?.title || '', liver: state.openSeries?.liver || '' });
+      return;
+    }
     if (act === 's-offline') { closeAllSheets(); offlineMany(files); }
     if (act === 's-tag') { openTagSheet(ids); }
     if (act === 's-pl') { openPlaylistPicker(ids); }
@@ -5347,10 +5356,11 @@ function openNowPlaying() {
         <button type="button" class="np-pill ${player.sleep.mode ? 'is-on' : ''}" id="npSleep" data-act="np-sleep"><svg><use href="#i-moon"/></svg>취침</button>
         <button type="button" class="np-pill" data-act="np-queue"><svg><use href="#i-list"/></svg>재생목록</button>
         <button type="button" class="np-pill" data-act="np-more"><svg><use href="#i-more"/></svg>더보기</button>
+        <button type="button" class="np-pill" data-act="np-share"><svg><use href="#i-share"/></svg>공유</button>
       </div>
       <div class="np-optrow" id="npSleepOpt" hidden>
         ${[15, 30, 60].map((m) => `<button type="button" class="chip" data-act="np-sleep-set" data-min="${m}">${m}분</button>`).join('')}
-        <button type="button" class="chip" data-act="np-sleep-set" data-min="track">트랙 끝</button>
+        <button type="button" class="chip" data-act="np-sleep-set" data-min="track">이 트랙 끝까지</button>
         <button type="button" class="chip" data-act="np-sleep-set" data-min="off">해제</button>
       </div>
       <div class="np-optrow" id="npRateOpt" hidden>
@@ -5513,6 +5523,7 @@ function openNowPlaying() {
     if (act === 'np-queue') { openQueue(); return; }
     if (act === 'np-notes') { ensureMemoPin(file); openNoteSheet(file); return; }
     if (act === 'np-more') { openMoreSheet(file); return; }
+    if (act === 'np-share') { openShareSheet({ kind: 'track', file, at: player.audio?.currentTime || 0 }); return; }
     if (act === 'np-edit-lyrics') { openLyricsSheet(file); return; }
     if (act === 'np-seek-memo') {
       const t = b.dataset.t;
@@ -5871,6 +5882,183 @@ function openQueue() {
   render();
 }
 
+/* ─────────────────────────── 공유 링크 ─────────────────────────── */
+/** 지금 보이는 화면을 공유 링크로 — 재생 중인 보이스, 또는 열어 둔 시리즈 */
+function shareTargetNow() {
+  if (player?.current) {
+    return { kind: 'track', file: player.current, at: player.audio?.currentTime || 0 };
+  }
+  if (state.openSeries) {
+    return { kind: 'series', title: state.openSeries.title, liver: state.openSeries.liver || '' };
+  }
+  return null;
+}
+
+function shareUrlOf(target, withTime) {
+  const base = `${location.origin}${location.pathname}`;
+  if (target.kind === 'series') {
+    const q = target.liver ? `?liver=${encodeURIComponent(target.liver)}` : '';
+    return `${base}#/series/${encodeURIComponent(target.title || '')}${q}`;
+  }
+  const at = Math.round(Number(target.at) || 0);
+  const t = withTime && at >= 5 ? at : 0;
+  return `${base}#/track/${encodeURIComponent(target.file.id)}${t ? `?t=${t}` : ''}`;
+}
+
+async function copyText(text) {
+  try {
+    if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; }
+  } catch {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch { return false; }
+}
+
+/** 공유 시트 — 링크 복사 · 공유하기, 보이스는 '지금 시간 포함'을 고를 수 있다 */
+function openShareSheet(target) {
+  const t = target || shareTargetNow();
+  if (!t) { toast('공유할 보이스를 먼저 골라 주세요.', { err: true }); return; }
+  ui.sheet = 'share';
+  const isTrack = t.kind === 'track';
+  const at = isTrack ? Math.max(0, Math.round(Number(t.at) || 0)) : 0;
+  const title = isTrack ? displayTitleOf(t.file) : (t.title || '');
+  const sub = isTrack
+    ? [t.file.liver, t.file.year].filter(Boolean).join(' · ')
+    : '시리즈 전체';
+  let withTime = isTrack && at >= 5;
+  const url = () => shareUrlOf(t, withTime);
+  const body = openSheet('공유', `
+    <div class="share-head">
+      <div class="share-kind">${isTrack ? '보이스' : '시리즈'}</div>
+      <div class="share-name">${esc(title)}</div>
+      ${sub ? `<div class="share-sub">${esc(sub)}</div>` : ''}
+    </div>
+    ${isTrack ? `<div class="set-card" style="margin-top:12px">
+      <div class="set-row">
+        <label class="set-l" for="shareTime"><b>지금 시간 포함</b><span id="shareTimeHint">${withTime ? `${fmtTime(at)}부터 열려요` : '처음부터 열려요'}</span></label>
+        <label class="switchrow" style="flex:0 0 auto"><input type="checkbox" id="shareTime" ${withTime ? 'checked' : ''} /></label>
+      </div>
+    </div>` : ''}
+    <div class="share-url" id="shareUrl">${esc(url())}</div>
+    <button type="button" class="act-item" data-act="share-copy">
+      <span class="ai"><svg><use href="#i-link"/></svg></span><span class="al">링크 복사</span>
+    </button>
+    <button type="button" class="act-item" data-act="share-send">
+      <span class="ai"><svg><use href="#i-share"/></svg></span><span class="al">공유하기</span>
+    </button>
+    <p class="set-hint" style="margin:10px 0 0">같은 드라이브를 함께 쓰는 사람만 열 수 있어요. 받는 사람은 자기 구글 계정으로 로그인하면 바로 열려요.</p>
+  `);
+
+  const refresh = () => {
+    const box = body.querySelector('#shareUrl');
+    if (box) box.textContent = url();
+    const hint = body.querySelector('#shareTimeHint');
+    if (hint) hint.textContent = withTime ? `${fmtTime(at)}부터 열려요` : '처음부터 열려요';
+  };
+
+  body.addEventListener('change', (e) => {
+    if (e.target.id !== 'shareTime') return;
+    withTime = !!e.target.checked;
+    refresh();
+  });
+  body.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    if (b.dataset.act === 'share-copy') {
+      const ok = await copyText(url());
+      toast(ok ? '링크를 복사했어요' : '링크를 복사하지 못했어요. 위 주소를 길게 눌러 복사해 주세요.', { err: !ok });
+      return;
+    }
+    if (b.dataset.act === 'share-send') {
+      const link = url();
+      if (navigator.share) {
+        try {
+          await navigator.share({ title: title || 'NIJI VOICE', text: title || 'NIJI VOICE', url: link });
+          return;
+        } catch { return; }   // 사용자가 닫은 경우
+      }
+      const ok = await copyText(link);
+      toast(ok ? '공유를 지원하지 않아 링크를 복사했어요' : '링크를 복사하지 못했어요', { err: !ok });
+    }
+  });
+}
+
+/* ─────────────────────────── 공유 링크 열기 ─────────────────────────── */
+function parseRoute() {
+  const raw = String(location.hash || '').replace(/^#\/?/, '');
+  if (!raw) return null;
+  const [path, query] = raw.split('?');
+  const parts = path.split('/');
+  const kind = parts[0];
+  const q = new URLSearchParams(query || '');
+  if (kind === 'track' && parts[1]) {
+    return { kind: 'track', id: decodeURIComponent(parts[1]), t: Number(q.get('t')) || 0 };
+  }
+  if (kind === 'series' && parts[1]) {
+    return { kind: 'series', title: decodeURIComponent(parts[1]), liver: q.get('liver') || '' };
+  }
+  return null;
+}
+
+let lastRoute = '';
+
+/** 공유 링크로 들어왔으면 그 보이스·시리즈를 바로 열어 준다 */
+function applyRoute() {
+  const r = parseRoute();
+  if (!r) return false;
+  if (!state.files.length) return false;
+  const key = `${r.kind}|${r.kind === 'track' ? r.id : r.title}|${r.t || r.liver || ''}`;
+  if (key === lastRoute) return false;
+  if (r.kind === 'track') {
+    const file = fileById(r.id);
+    if (!file) return false;
+    lastRoute = key;
+    playFile(file, { startAt: r.t > 0 ? r.t : 0 });
+    openNowPlaying();
+    if (r.t > 0) toast(`${fmtTime(r.t)}부터 열었어요`);
+    return true;
+  }
+  const opened = openSharedSeries(r.title, r.liver);
+  if (opened) { lastRoute = key; return true; }
+  lastRoute = key;
+  toast('공유된 시리즈를 찾지 못했어요.', { err: true });
+  return false;
+}
+
+/** 공유 링크의 시리즈 — 라이버가 적혀 있으면 그 라이버부터 찾는다 */
+function openSharedSeries(title, liver) {
+  if (!title) return false;
+  state.search = '';
+  state.filters = { year: new Set(), liver: new Set(), tag: new Set() };
+  state.offlineOnly = false;
+  const tryLivers = liver ? [liver] : displayLivers().map(([l]) => l);
+  for (const l of tryLivers) {
+    const groups = collectionGroups(l).groups;
+    const g = groups.find((x) => x.title === title);
+    if (!g) continue;
+    state.view = 'collection';
+    state.folderMode = 'collection';
+    state.collectionLiver = l;
+    personal.lastLiver = l;
+    state.openSeries = { title: g.title, ids: g.files.map((f) => f.id), liver: l };
+    state.openTheme = null;
+    state.openPlaylistId = null;
+    renderAll();
+    $('#scroller')?.scrollTo({ top: 0 });
+    return true;
+  }
+  return false;
+}
+
 /* sleep timer */
 function openSortSheet() {
   ui.sheet = 'sort';
@@ -5985,6 +6173,10 @@ function openMoreSheet(file, { playlist = false } = {}) {
       <span class="ai"><svg><use href="#i-list"/></svg></span>
       <span class="al">재생목록에 추가</span>
     </button>
+    <button type="button" class="act-item" data-act="m-share">
+      <span class="ai"><svg><use href="#i-share"/></svg></span>
+      <span class="al">공유</span>
+    </button>
     ${playlist ? `<button type="button" class="act-item danger" data-act="m-pl-remove">
       <span class="ai"><svg><use href="#i-close"/></svg></span>
       <span class="al">이 재생목록에서 빼기</span>
@@ -6003,6 +6195,10 @@ function openMoreSheet(file, { playlist = false } = {}) {
     if (act === 'm-memo') { openMemoSheet(file); return; }
     if (act === 'm-lyrics') { openLyricsSheet(file); return; }
     if (act === 'm-pl') { openPlaylistPicker([file.id]); return; }
+    if (act === 'm-share') {
+      openShareSheet({ kind: 'track', file, at: player?.current?.id === file.id ? (player.audio?.currentTime || 0) : 0 });
+      return;
+    }
     if (act === 'm-pl-remove') { removeFromPlaylist(file.id); return; }
     if (act === 'm-offline') {
       await toggleOffline(file);
@@ -6098,6 +6294,9 @@ function bindEvents() {
     if (el) el.addEventListener(ev, fn, opts);
     return el;
   };
+
+  // 공유 링크로 들어온 해시가 바뀌면 그 자리로 이동한다
+  window.addEventListener('hashchange', () => { lastRoute = ''; applyRoute(); });
 
   $('#viewTabs').addEventListener('click', (e) => {
     const b = e.target.closest('.tab');
@@ -6466,6 +6665,7 @@ async function onListClick(e) {
     state.openSeries = {
       title: action.dataset.title || '',
       ids: (action.dataset.ids || '').split(',').filter(Boolean),
+      liver: action.dataset.liver || state.collectionLiver || '',
     };
     renderList();
     const sc = $('#scroller');
@@ -6520,7 +6720,7 @@ async function onListClick(e) {
     const idx = groups.findIndex((g) => g.title === state.openSeries.title);
     const target = groups[idx + dir];
     if (!target) return;
-    state.openSeries = { title: target.title, ids: target.files.map((f) => f.id) };
+    state.openSeries = { title: target.title, ids: target.files.map((f) => f.id), liver: target.liver || '' };
     renderList();
     const sc = $('#scroller');
     if (sc) sc.scrollTo({ top: 0 });
@@ -6815,6 +7015,7 @@ async function boot() {
   bindPullToRefresh();
   initPlayer();
   restoreLast();
+  applyRoute();
   watchCovers();
   bindScrollMark($('#scroller'));
 

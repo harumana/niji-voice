@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="robots" content="noindex, nofollow" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>NIJI VOICE 취침 페이드 하네스</title>
+<style>
+  body { font-family: -apple-system, sans-serif; padding: 16px; background: #eef0f4; }
+  .out { font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; background: #fff; border-radius: 10px; padding: 12px; }
+</style>
+</head>
+<body>
+<h3>취침 타이머 페이드 검증</h3>
+<div class="out" id="out">준비 중…</div>
+<script type="module">
+  import { Player } from '../js/player.js';
+
+  const out = document.getElementById('out');
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const log = [];
+  const say = (k, v) => { log.push(`${k}: ${JSON.stringify(v)}`); out.textContent = log.join('\n'); };
+
+  function wav(seconds, rate = 8000) {
+    const n = seconds * rate;
+    const buf = new ArrayBuffer(44 + n);
+    const v = new DataView(buf);
+    const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+    w(36, 'data'); v.setUint32(40, n, true);
+    new Uint8Array(buf, 44).fill(128);
+    return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+  }
+
+  const audio = new Audio();
+  audio.preload = 'auto';
+  audio.muted = true;
+  document.body.appendChild(audio);
+
+  const ended = [];
+  const p = new Player(audio, {
+    resolve: async () => ({ url: wav(60), parsed: {} }),
+    resumeFor: () => 0,
+    onTrackEnd: (f) => ended.push(f.id),
+    onState: () => {},
+  });
+
+  await p.load({ id: 'a', name: 'a.mp3' });
+  await sleep(300);
+  say('처음 볼륨', audio.volume);
+
+  // 0.12분 = 약 7초 — 30초 안이므로 바로 페이드가 시작된다
+  p.setSleep(0.12);
+  say('타이머 설정', { mode: p.sleep.mode, endsAt: !!p.sleep.endsAt, volume: audio.volume });
+
+  const samples = [];
+  for (let i = 0; i < 4; i++) { await sleep(700); samples.push(Math.round(audio.volume * 100) / 100); }
+  say('페이드 볼륨(0.7초 간격)', samples);
+
+  await sleep(4000);
+  say('끝난 뒤', { volume: audio.volume, mode: p.sleep.mode, playing: !audio.paused });
+
+  // 이 트랙 끝까지 — 볼륨은 그대로, 트랙이 끝나면 onTrackEnd가 불린다
+  await p.load({ id: 'b', name: 'b.mp3' });
+  await sleep(200);
+  p.setSleep('track');
+  await sleep(1200);
+  say('트랙 모드', { mode: p.sleep.mode, volume: audio.volume });
+  audio.dispatchEvent(new Event('ended'));
+  await sleep(200);
+  say('트랙 끝', { ended, mode: p.sleep.mode, volume: audio.volume });
+  window.__sleepTest = log;
+</script>
+</body>
+</html>
