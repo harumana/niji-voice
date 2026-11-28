@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 159;
+const APP_BUILD = 160;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -5464,7 +5464,10 @@ function openQueue() {
     body.innerHTML = `
       <div class="q-head">
         <span class="q-count">${q.length}곡 · 왼쪽으로 밀면 빼요</span>
-        <button type="button" class="mini ${ui.queueSelect ? 'has-content' : ''}" data-qact="sel">${ui.queueSelect ? '그만 고르기' : '선택'}</button>
+        <span class="q-tools">
+          ${ui.queueSelect ? `<button type="button" class="mini" data-qact="all">${sel.size === q.length ? '전체 해제' : '전체 선택'}</button>` : ''}
+          <button type="button" class="mini ${ui.queueSelect ? 'has-content' : ''}" data-qact="sel">${ui.queueSelect ? '그만 고르기' : '선택'}</button>
+        </span>
       </div>
       <div class="q-list">
         ${q.map((f, i) => `

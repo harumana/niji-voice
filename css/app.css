@@ -951,6 +951,7 @@ body.selmode .btn-playall { opacity: 0; pointer-events: none; }
 .hit mark { background: color-mix(in srgb, var(--accent) 18%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
 
 /* ───────── 재생 목록(대기열) ───────── */
+.q-tools { display: inline-flex; align-items: center; gap: 6px; }
 .q-head {
   display: flex; align-items: center; gap: 8px;
   padding: 2px 2px 8px;
