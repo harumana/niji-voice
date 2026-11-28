@@ -384,6 +384,55 @@ function debounce(fn, ms) {
   return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
 }
 
+/* ── 스크롤 인디케이터 ──
+   iOS 사파리는 `::-webkit-scrollbar`를 무시해서 스크롤바가 안 보인다.
+   스크롤 영역 오른쪽 끝에 얇은 막대를 직접 띄워 위치를 항상 보이게 한다. */
+const scrollMarks = new WeakMap();
+function bindScrollMark(el, { pad = 4, min = 26 } = {}) {
+  if (!el) return null;
+  const old = scrollMarks.get(el);
+  if (old) return old;
+  const bar = document.createElement('div');
+  bar.className = 'scrollmark';
+  bar.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(bar);
+  const state = { el, bar, pad, min, raf: 0 };
+  scrollMarks.set(el, state);
+
+  const paint = () => {
+    state.raf = 0;
+    if (!el.isConnected) {
+      bar.remove();
+      scrollMarks.delete(el);
+      return;
+    }
+    const sh = el.scrollHeight;
+    const ch = el.clientHeight;
+    if (sh <= ch + 4 || ch < 48 || !el.offsetParent) { bar.style.opacity = '0'; return; }
+    const rect = el.getBoundingClientRect();
+    if (rect.bottom < 0 || rect.top > window.innerHeight) { bar.style.opacity = '0'; return; }
+    const track = ch - pad * 2;
+    const h = Math.max(min, Math.round(track * (ch / sh)));
+    const maxTop = Math.max(0, track - h);
+    const ratio = Math.max(0, Math.min(1, el.scrollTop / Math.max(1, sh - ch)));
+    bar.style.opacity = '1';
+    bar.style.height = `${h}px`;
+    bar.style.left = `${Math.round(rect.right - 3)}px`;
+    bar.style.transform = `translate3d(0, ${Math.round(rect.top + pad + maxTop * ratio)}px, 0)`;
+  };
+  const queue = () => { if (!state.raf) state.raf = requestAnimationFrame(paint); };
+  state.queue = queue;
+  el.addEventListener('scroll', queue, { passive: true });
+  window.addEventListener('resize', queue);
+  // 목록이 다시 그려지면 높이가 달라진다 — 보이는 동안 가끔 다시 맞춘다
+  const tick = setInterval(() => {
+    if (!el.isConnected) { clearInterval(tick); bar.remove(); scrollMarks.delete(el); return; }
+    queue();
+  }, 500);
+  queue();
+  return state;
+}
+
 /* ─────────────────────────── state ─────────────────────────── */
 const DEFAULT_CLIENT_ID = '913725697175-67u6qe3r7nl33hhcknfsr4n4svmdfs4g.apps.googleusercontent.com';
 const isValidDriveId = (v) => /^[\w-]{10,}$/.test(String(v || '').trim());
@@ -681,6 +730,8 @@ function startFromCache(cached) {
   enrich({ root: cached.root, folders: cached.folders || [], files: cached.files || [] });
   state.folderId = cached.root.id;
   renderAll();
+  // 보이스 드라마 같은 분류 폴더의 태그도 미리 읽어 둔다 (모아보기에서 바로 보이게)
+  setTimeout(() => scanCategoryLivers(), 1200);
 }
 
 /** Background sync: refresh list + shared meta without any loading UI. */
@@ -702,6 +753,7 @@ async function syncQuietly() {
     if (before !== treeSignature()) renderAll();
     else { renderTabs(); renderList(); }
     renderHeader();
+    scanCategoryLivers();
   } catch (e) {
     if (e instanceof NeedsAuth) state.liveError = 'auth';
     if (!state.files.length) {
@@ -1868,29 +1920,43 @@ function liverAliases(name) {
 
 /** 보이스 드라마처럼 분류 폴더에 있는 파일은 아직 태그를 안 읽었을 수 있다 — 뒤에서 읽어 라이버를 채운다 */
 let liverScanRunning = false;
+/** fetch 계열이 응답 없이 매달리면 다음 파일로 넘어가기 위한 제한 시간 */
+function withTimeout(promise, ms) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms)),
+  ]);
+}
+
+/**
+ * 분류 폴더(보이스 드라마 등) 파일은 개수 제한 없이 끝까지 읽는다.
+ * 한 파일이 응답 없이 매달려도 나머지가 막히지 않게 파일별 제한 시간을 두고, 3개씩 병렬로 읽는다.
+ */
 async function scanCategoryLivers() {
   if (liverScanRunning || state.mode !== 'live') return;
   liverScanRunning = true;
   try {
-    // 분류 폴더(보이스 드라마 등) 파일은 개수 제한 없이 끝까지 읽는다 — 실패한 파일은 이번 회차에서 건너뛴다
-    const tried = new Set();
-    const deadline = Date.now() + 30000;
-    while (Date.now() < deadline) {
-      const target = state.files.find((f) => f.notLiver && !tried.has(f.id) && !parsedCache.has(f.id) && !cachedEmpty.has(f.id));
-      if (!target) break;
-      tried.add(target.id);
-      const before = (target._livers || []).length;
-      const unitsBefore = unitNames().size;
-      const p = await loadParsed(target, { network: true }).catch(() => null);
-      target._liverTried = false;
-      if (p) {
-        const hits = liversOf(target);
-        if ((hits.length && hits.length !== before) || unitNames().size !== unitsBefore) renderList();
+    const todo = state.files.filter((f) => f.notLiver && !parsedCache.has(f.id) && !cachedEmpty.has(f.id));
+    if (!todo.length) return;
+    const unitsBefore = unitNames().size;
+    const queue = todo.slice();
+    let read = 0;
+    const worker = async () => {
+      while (queue.length) {
+        const target = queue.shift();
+        const p = await withTimeout(loadParsed(target, { network: true }), 20000).catch(() => null);
+        target._liverTried = false;
+        if (p) read += 1;
       }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    if (read || unitNames().size !== unitsBefore) {
+      renderList();
+      if (ui.sheet === 'liver') openLiverSheet();
     }
-  } catch {}
-  liverScanRunning = false;
-  if (ui.sheet === 'liver') openLiverSheet();
+  } finally {
+    liverScanRunning = false;
+  }
 }
 
 /** 라이버 폴더 이름들 (보이스 드라마·원본 백업 같은 분류 폴더 제외) */
@@ -3143,6 +3209,7 @@ function openSheet(title, html, { tall = false, full = false } = {}) {
   overlay.style.opacity = '';
   overlay.hidden = false;
   body.scrollTop = 0;
+  bindScrollMark(body);
   document.body.style.overflow = 'hidden';
   document.body.classList.add('sheet-open');
   bindSheetSwipe(true);
@@ -3191,6 +3258,7 @@ function bindSheetSwipe(enabled) {
     dy = 0;
     sheet.style.transition = 'none';
     sheet.classList.add('is-dragging');
+    document.body.classList.add('sheet-drag');
   };
   const move = (e) => {
     if (!active || (pid != null && e.pointerId !== pid)) return;
@@ -3207,6 +3275,7 @@ function bindSheetSwipe(enabled) {
     active = false;
     pid = null;
     sheet.classList.remove('is-dragging');
+    document.body.classList.remove('sheet-drag');
     $('#overlay').style.opacity = '';
     const h = sheet.offsetHeight || 600;
     const flick = vy > 0.55 && dy > 24;   // 빠르게 튕기면 짧게 끌어도 닫힌다
@@ -4260,6 +4329,7 @@ function bindNowDismiss(npEl, body) {
       lastY = y; lastT = Date.now(); vy = 0;
       sheet.style.transition = 'none';
       sheet.classList.add('is-dragging');
+      document.body.classList.add('sheet-drag');
       if (ev && ev.cancelable) ev.preventDefault();
       return;
     }
@@ -4280,6 +4350,7 @@ function bindNowDismiss(npEl, body) {
     st = null;
     if (!was) return;
     sheet.classList.remove('is-dragging');
+    document.body.classList.remove('sheet-drag');
     overlay.style.opacity = '';
     const flick = vy > 0.5 && dy > 24; // 빠르게 튕기면 짧게 끌어도 닫힌다
     if (dy > 80 || flick) {
@@ -4345,6 +4416,7 @@ function renderNowPanel(file) {
   const panel = $('#npPanel');
   if (!panel) return;
   panel.innerHTML = npPanelHTML(file);
+  bindScrollMark($('#sheetLyrics'));
   const p = currentParsed(file);
   ui.panelKey = `${file.id}|${(p.lyrics || []).length}`;
   ui.lyricIdx = -1;
@@ -4435,7 +4507,7 @@ function openNowPlaying() {
     </div>
   `, { full: true });
   ui.panelKey = `${file.id}|${(p.lyrics || []).length}`;
-
+  bindScrollMark($('#sheetLyrics'));
   updateNowSheet({
     current: file,
     isPlaying: player.isPlaying,
@@ -5843,6 +5915,7 @@ async function boot() {
   initPlayer();
   restoreLast();
   watchCovers();
+  bindScrollMark($('#scroller'));
 
   // 2) offline markers and cached ID3 come from IndexedDB; repaint once known
   Promise.all([refreshOfflineIds(), primeCache()])

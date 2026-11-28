@@ -1864,3 +1864,18 @@ body.sheet-open .player { opacity: 0; pointer-events: none; transition: opacity 
 /* iOS Safari는 16px 미만 input/textarea/select에 포커스하면 화면을 확대한다
    (확대되면 오른쪽 `남기기` 버튼이 화면 밖으로 밀린다) — 앱의 모든 입력을 16px로 통일한다 */
 input, textarea, select { font-size: 16px !important; }
+
+/* ───────── 스크롤 인디케이터 ─────────
+   iOS 사파리는 ::-webkit-scrollbar를 무시해 세로 스크롤바가 보이지 않는다.
+   app.js의 bindScrollMark가 스크롤 영역 오른쪽 끝에 얇은 막대를 직접 띄운다. */
+.scrollmark {
+  position: fixed; left: 0; top: 0;
+  width: 3px; border-radius: 99px;
+  background: rgba(17, 24, 39, .26);
+  opacity: 0;
+  transition: opacity .18s ease;
+  pointer-events: none;
+  z-index: 95;
+  will-change: transform, height;
+}
+body.sheet-drag .scrollmark { opacity: 0 !important; }
