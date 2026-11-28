@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 137;
+const APP_BUILD = 138;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -2071,7 +2071,8 @@ function unitsFromPath(f, liverNorms = null) {
   const segs = (Array.isArray(f?.path) ? f.path : []).slice(1);
   const out = [];
   for (const seg of segs) {
-    const raw = String(seg || '').replace(/^\d{1,2}[_\s\-]+/, '').trim();
+    // '2025_Oriens_…'·'01_작품명'처럼 앞에 붙은 연도·번호를 뗀다
+    const raw = String(seg || '').replace(/^((19|20)\d{2}|\d{1,2})[_\s\-]+/, '').trim();
     if (!raw) continue;
     const cand = raw.split('_')[0].trim();
     if (!cand) continue;
