@@ -1,7 +1,11 @@
 /**
  * NIJI VOICE — app shell, views and wiring.
  */
-import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, FOLDER_MIME, isAudio, isImage, coverUrlOf } from './drive.js';
+import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAME, FOLDER_MIME, isAudio, isImage, coverUrlOf } from './drive.js';
+
+/** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
+const APP_VERSION = 'v1.2';
+const APP_BUILD = 130;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -3405,109 +3409,140 @@ function openSettings() {
   const isLive = state.mode === 'live';
   const online = drive.connected;
   const stateText = isLive
-    ? (online ? `Google Drive 연결됨${drive.hint ? ` · ${drive.hint}` : ''}` : '저장된 목록 표시 중 — 연결 필요')
+    ? (online ? 'Google Drive에 연결됨' : '저장된 목록만 보는 중')
     : '데모 모드';
+  const subText = isLive
+    ? `파일 ${state.files.length}개 · 폴더 ${state.folders.length}개${state.cachedAt ? ` · ${esc(fmtDate(new Date(state.cachedAt).toISOString()))}에 받은 목록` : ''}`
+    : '연결하면 실제 드라이브의 NIJI VOICE 폴더를 불러와요.';
+  const idx = indexCount();
+  const idxTotal = state.files.length;
+  const idxPct = idxTotal ? Math.round((idx / idxTotal) * 100) : 0;
+
   const body = openSheet('설정', `
-    <div class="field">
-      <label>연결 상태</label>
-      <div class="indexbar" style="margin:0">
-        <span style="flex:1 1 auto">${stateText}</span>
-        <button class="mini ${isLive && online ? '' : 'has-content'}" data-act="connect">${isLive && online ? '다시 연결' : '연결하기'}</button>
-      </div>
-      <p class="hint">${isLive
-        ? `${esc(state.files.length)}개 파일 · ${esc(state.folders.length)}개 폴더${state.cachedAt ? ` · ${esc(fmtDate(new Date(state.cachedAt).toISOString()))} 기준` : ''}`
-        : '연결하면 실제 드라이브의 NIJI VOICE 폴더를 불러옵니다.'}</p>
-    </div>
+    <div class="set-scroll">
 
-    <div class="field">
-      <label>목록 새로고침</label>
-      <label class="switchrow">
-        <input type="checkbox" id="setAutoSync" ${personal.autoSync ? 'checked' : ''} data-instant="1" />
-        <span>실행할 때 자동으로 새로 받기</span>
-      </label>
-      <p class="hint">꺼 두면 저장해 둔 목록을 그대로 써요. 위 새로고침 버튼을 누를 때만 드라이브를 다시 읽습니다.</p>
-    </div>
+      <section class="set-sec">
+        <div class="set-cap">연결</div>
+        <p class="set-desc">드라이브와 이어져 있는지 확인해요.</p>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-l"><b>${stateText}</b><span>${subText}</span></div>
+            <button class="mini ${isLive && online ? '' : 'has-content'}" data-act="connect">${isLive && online ? '다시 연결' : '연결하기'}</button>
+          </div>
+        </div>
+      </section>
 
-    <div class="field">
-      <label>Google OAuth Client ID</label>
-      <input type="text" id="setClientId" placeholder="000000000000-xxxxxxxx.apps.googleusercontent.com" value="${esc(settings.clientId)}" autocapitalize="off" autocomplete="off" spellcheck="false" />
-      <p class="hint">Google Cloud Console → 사용자 인증 정보 → “OAuth 클라이언트 ID(웹 애플리케이션)”에서 만들어요.
-        승인된 JavaScript 출처에 <b>https://harumana.github.io</b> 를 넣어 주세요.</p>
-    </div>
+      <section class="set-sec">
+        <div class="set-cap">목록·재생</div>
+        <p class="set-desc">앱을 열 때 목록을 어떻게 가져올지 정해요.</p>
+        <div class="set-card">
+          <div class="set-row">
+            <label class="set-l" for="setAutoSync"><b>열 때 목록 다시 받기</b><span>앱을 열면 드라이브에서 목록을 새로 받아와요.<br>꺼 두면 저장해 둔 목록을 그대로 써요.</span></label>
+            <label class="switchrow" style="flex:0 0 auto"><input type="checkbox" id="setAutoSync" ${personal.autoSync ? 'checked' : ''} data-instant="1" /></label>
+          </div>
+        </div>
+      </section>
 
-    <div class="field">
-      <label>루트 폴더 (NIJI VOICE)</label>
-      <div class="row">
-        <input type="text" id="setRootId" placeholder="폴더 ID 또는 드라이브 링크" value="${esc(settings.rootId)}" autocapitalize="off" autocomplete="off" spellcheck="false" />
-        <button class="chip" data-act="detect">자동 찾기</button>
-      </div>
-      <p class="hint">비워 두고 “연결하기”를 누르면 드라이브에서 <b>NIJI VOICE</b> 폴더를 자동으로 찾아요.</p>
-    </div>
+      <section class="set-sec">
+        <div class="set-cap">저장 공간</div>
+        <p class="set-desc">이 기기에 저장해 둔 것들이에요.</p>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-l"><b>오프라인 저장</b><span id="offlineUsage">계산 중…</span></div>
+            <button class="mini danger" data-act="clear-offline">전체 삭제</button>
+          </div>
+          <div class="set-hr"></div>
+          <div class="set-row">
+            <div class="set-l"><b>자막 인덱스</b><span id="idxUsage">${idx} / ${idxTotal} 파일 · ${idxPct}%</span></div>
+            <button class="mini" data-act="index-run">${state.indexRunning ? '중지' : '인덱싱'}</button>
+            <button class="mini danger" data-act="clear-index">삭제</button>
+          </div>
+          <div class="set-bar" id="idxBar"><i style="width:${idxPct}%"></i></div>
+          <p class="set-hint">오프라인이면 인터넷 없이 재생돼요. 자막 인덱스는 자막 검색과 커버 표시에 쓰여요.</p>
+        </div>
+      </section>
 
-    <div class="btnrow">
+      <section class="set-sec">
+        <details class="set-acc">
+          <summary>앱 설치<span class="acc-sub">아이폰 홈 화면에 추가</span></summary>
+          <div class="acc-in">
+            <ol class="steps">
+              <li>Safari로 이 페이지를 엽니다.</li>
+              <li>하단의 <b>공유</b> 버튼을 누릅니다.</li>
+              <li><b>홈 화면에 추가</b>를 고르면 앱처럼 열려요.</li>
+            </ol>
+            <p class="set-hint">홈 화면에서 열면 주소창 없이 전체 화면으로 뜨고, 잠금화면에서도 재생·다음 곡을 바꿀 수 있어요.</p>
+          </div>
+        </details>
+      </section>
+
+      <section class="set-sec">
+        <details class="set-acc">
+          <summary>고급<span class="acc-sub">연결 설정·폴더 옵션</span></summary>
+          <div class="acc-in">
+            <div class="field">
+              <label>Google OAuth Client ID</label>
+              <input type="text" id="setClientId" placeholder="000000000000-xxxxxxxx.apps.googleusercontent.com" value="${esc(settings.clientId)}" autocapitalize="off" autocomplete="off" spellcheck="false" />
+              <p class="hint">Google Cloud Console → 사용자 인증 정보 → “OAuth 클라이언트 ID(웹 애플리케이션)”. 승인된 JavaScript 출처에 <b>https://harumana.github.io</b> 를 넣어 주세요.</p>
+            </div>
+            <div class="field">
+              <label>루트 폴더 (NIJI VOICE)</label>
+              <div class="row">
+                <input type="text" id="setRootId" placeholder="폴더 ID 또는 드라이브 링크" value="${esc(settings.rootId)}" autocapitalize="off" autocomplete="off" spellcheck="false" />
+                <button class="chip" data-act="detect">자동 찾기</button>
+              </div>
+              <p class="hint">비워 두고 “연결하기”를 누르면 드라이브에서 <b>NIJI VOICE</b> 폴더를 자동으로 찾아요.</p>
+            </div>
+            <div class="field">
+              <label>폴더 옵션</label>
+              <label class="switchrow">
+                <input type="checkbox" id="setBackup" ${settings.includeBackup ? 'checked' : ''} />
+                <span>“00_원본 백업(태깅 전)” 폴더도 불러오기</span>
+              </label>
+              <p class="hint">기본은 꺼짐 — 태깅 전 원본 사본이 목록에서 빠져 중복이 줄어요.</p>
+            </div>
+            <div class="field">
+              <label>연결 해제</label>
+              <button class="btn-secondary danger-row" data-act="disconnect">이 기기에서 연결 끊기</button>
+              <p class="hint">연결만 끊어요. 드라이브의 파일과 메모는 지워지지 않아요.</p>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <section class="set-sec">
+        <details class="set-acc">
+          <summary>정보<span class="acc-sub">개인정보·버전</span></summary>
+          <div class="acc-in">
+            <p class="set-hint">음원·자막·메모는 이 브라우저와 내 Google 드라이브에만 있고, 서버로 보내지 않아요. 즐겨찾기·재생목록·닉네임은 이 기기에만 저장돼요.</p>
+            <p class="set-hint">나만 보기 메모는 내 드라이브의 <b>${PRIVATE_META_NAME}</b> 에만 저장되고 다른 사람에게는 보이지 않아요. 공유 메모·태그는 <b>${META_NAME}</b> 에 저장되어 같은 드라이브를 연결한 사람과 함께 봐요.</p>
+            <p class="set-hint" style="margin-top:14px">NIJI VOICE ${APP_VERSION} · build ${APP_BUILD}</p>
+          </div>
+        </details>
+      </section>
+
+      <div style="height:6px"></div>
+    </div>
+    <div class="set-foot">
       <button class="btn-primary" data-act="save-settings">저장</button>
-      <button class="btn-secondary" data-act="disconnect">연결 해제</button>
     </div>
-    <div class="field">
-      <label>폴더 옵션</label>
-      <label class="switchrow">
-        <input type="checkbox" id="setBackup" ${settings.includeBackup ? 'checked' : ''} />
-        <span>“00_원본 백업(태깅 전)” 폴더도 불러오기</span>
-      </label>
-      <p class="hint">기본은 꺼짐 — 태깅 전 원본 사본이 목록에서 빠져 중복이 줄어요.</p>
-    </div>
-
-    <div class="field">
-      <label>오프라인 저장</label>
-      <div class="indexbar" style="margin:0">
-        <span style="flex:1 1 auto" id="offlineUsage">계산 중…</span>
-        <button class="mini" data-act="clear-offline">전체 삭제</button>
-      </div>
-      <p class="hint">파일 카드의 <b>⬇</b> 버튼으로 트랙을 저장하면 네트워크 없이도 재생돼요.</p>
-    </div>
-
-    <div class="field">
-      <label>자막 인덱스</label>
-      <div class="indexbar" style="margin:0">
-        <span style="flex:1 1 auto">${indexCount()} / ${state.files.length} 파일</span>
-        <button class="mini" data-act="index-run">${state.indexRunning ? '중지' : '인덱싱'}</button>
-        <button class="mini" data-act="clear-index">삭제</button>
-      </div>
-      <p class="hint">MP3 안의 ID3 태그만 읽어 자막·커버를 모아요. 파일을 통째로 받지 않아 빠릅니다.</p>
-    </div>
-
-    <div class="field">
-      <label>홈 화면에 설치 (아이폰)</label>
-      <ol class="steps">
-        <li>Safari로 이 페이지를 엽니다.</li>
-        <li>하단의 <b>공유</b> 버튼을 누릅니다.</li>
-        <li><b>홈 화면에 추가</b>를 선택하면 앱처럼 열려요.</li>
-      </ol>
-      <p class="hint">홈 화면에서 열면 주소창 없이 전체 화면으로 뜨고, 잠금화면에서도 재생/다음 보이스를 조작할 수 있어요.</p>
-      <p class="hint">Google 로그인은 <b>Safari</b>에서 먼저 한 번 해 두는 게 안전해요. 홈 화면 앱에서 로그인 창이 뜨지 않으면 Safari로 열어 연결해 주세요.</p>
-    </div>
-
-    <div class="field">
-      <label>개인정보</label>
-      <p class="hint">음원·자막·메모는 이 브라우저와 사용자의 Google 드라이브에만 있고, 서버로 보내지 않아요.
-        이 앱은 정적 페이지라 API 키나 개인 데이터를 저장하지 않습니다. 즐겨찾기·재생목록·닉네임은 이 기기에만 저장돼요.</p>
-      <p class="hint">공유 메모·태그는 드라이브의 <b>${META_NAME}</b> 파일에 저장되어, 같은 드라이브를 연결한 사람과 함께 볼 수 있어요.</p>
-    </div>
-
-    <p class="note" style="text-align:center;margin-top:18px">NIJI VOICE · PWA v1.1 · build 123</p>
   `, { tall: true });
+  body.classList.add('is-setsheet');
 
   db.audioUsage().then((u) => {
     const el = $('#offlineUsage');
     if (el) el.textContent = `${u.count}개${u.bytes ? ` · ${fmtBytes(u.bytes)}` : ''}`;
-  }).catch(() => {});
+  }).catch(() => {
+    const el = $('#offlineUsage');
+    if (el) el.textContent = '불러오지 못했어요';
+  });
 
   body.addEventListener('change', (e) => {
     // 목록 새로고침 스위치는 누르는 즉시 저장한다 — 저장 버튼을 안 눌러 되돌아가던 문제
     if (e.target.id !== 'setAutoSync') return;
     personal.autoSync = !!e.target.checked;
     saveJSON(PERSONAL_KEY, personal);
-    toast(personal.autoSync ? '실행할 때 목록을 새로 받아요' : '저장해 둔 목록을 그대로 써요');
+    toast(personal.autoSync ? '열 때 목록을 새로 받아요' : '저장해 둔 목록을 그대로 써요');
   });
 
   body.addEventListener('click', (e) => {
@@ -3518,6 +3553,7 @@ function openSettings() {
     if (act === 'save-settings') saveSettingsFromUI();
     if (act === 'detect') detectFolder();
     if (act === 'disconnect') {
+      if (!confirm('이 기기에서 연결을 끊을까요? 드라이브의 파일은 지워지지 않아요.')) return;
       drive.signOut();
       try {
         localStorage.removeItem(treeCacheKey(settings.rootId));
@@ -3536,14 +3572,26 @@ function openSettings() {
           offlineIds.clear();
           saveOfflineMirror();
           toast('오프라인 저장을 비웠어요');
+          const u = $('#offlineUsage');
+          if (u) u.textContent = '0개';
           renderList();
-          closeSheet();
         })
         .catch((e) => toast(`비우지 못했어요: ${e?.message || e}`, { err: true }));
     }
     if (act === 'clear-index') {
       if (!confirm('자막·커버 캐시를 지울까요? 다시 만들 수 있어요.')) return;
-      db.clear('parsed').then(() => { parsedCache.clear(); cachedEmpty.clear(); toast('자막 인덱스를 지웠어요'); renderList(); closeSheet(); });
+      db.clear('parsed')
+        .then(() => {
+          parsedCache.clear();
+          cachedEmpty.clear();
+          const u = $('#idxUsage');
+          if (u) u.textContent = `0 / ${state.files.length} 파일 · 0%`;
+          const bar = $('#idxBar i');
+          if (bar) bar.style.width = '0%';
+          toast('자막 인덱스를 지웠어요');
+          renderList();
+        })
+        .catch((e) => toast(`지우지 못했어요: ${e?.message || e}`, { err: true }));
     }
     if (act === 'index-run') { closeSheet(); startIndexing(); }
   });
