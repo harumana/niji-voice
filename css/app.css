@@ -705,14 +705,14 @@ body.selmode .btn-playall { opacity: 0; pointer-events: none; }
 }
 .sheet.is-full .sheet-x svg { width: 18px; height: 18px; }
 /* 재생 화면 머리줄 - 공유 (닫기 버튼과 좌우 대칭) */
-.sheet.is-full .np-share {
+.sheet.is-full .head-act {
   position: absolute; left: 10px; top: -2px;
   display: grid; place-items: center;
   width: 34px; height: 34px; border-radius: 50%;
   color: var(--muted);
 }
-.sheet.is-full .np-share svg { width: 18px; height: 18px; }
-.sheet.is-full .np-share:active { background: var(--fill); }
+.sheet.is-full .head-act svg { width: 18px; height: 18px; }
+.sheet.is-full .head-act:active { background: var(--fill); }
 .sheet.is-full .sheet-body { padding: 0 20px calc(16px + var(--safe-b)); }
 
 /* ───────── forms ───────── */

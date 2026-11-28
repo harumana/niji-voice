@@ -3925,6 +3925,8 @@ function openSheet(title, html, { tall = false, full = false } = {}) {
     ui.stack = [];
   }
   $('#sheetTitle').textContent = title;
+  const headShare = $('#sheetShare');
+  if (headShare) headShare.hidden = (ui.sheet || '') !== 'now';
   const body = document.createElement('div');
   body.className = 'sheet-body';
   body.id = 'sheetBody';
@@ -4054,6 +4056,8 @@ function closeSheet() {
     sheetEl.style.transition = '';
     overlay.style.opacity = '';
     ui.sheet = prev.sheet;
+    const headShareBack = $('#sheetShare');
+    if (headShareBack) headShareBack.hidden = (prev.sheet || '') !== 'now';
     bindSheetSwipe(true);
     if (prev.sheet === 'now' && player?.current) {
       refreshNowSheet();
@@ -4064,6 +4068,8 @@ function closeSheet() {
   }
   overlay.hidden = true;
   ui.sheet = null;
+  const headShareOff = $('#sheetShare');
+  if (headShareOff) headShareOff.hidden = true;
   ui.sheetFile = null;
   ui.lyricIdx = -1;
   sheetEl.style.transform = '';
@@ -5306,7 +5312,6 @@ function openNowPlaying() {
   ensureMemoPin(file);
   const eyebrow = liverShortOf(file) || '지금 재생 중';
   const body = openSheet(eyebrow, `
-    <button type="button" class="np-share" data-act="np-share" aria-label="공유"><svg><use href="#i-share"/></svg></button>
     <div class="np">
       <div class="np-art-wrap" id="npArtWrap">
         <button type="button" class="np-art-big" id="npArt" data-act="np-cover" aria-label="앨범 커버 크게 보기">
@@ -5523,7 +5528,6 @@ function openNowPlaying() {
     if (act === 'np-queue') { openQueue(); return; }
     if (act === 'np-notes') { ensureMemoPin(file); openNoteSheet(file); return; }
     if (act === 'np-more') { openMoreSheet(file); return; }
-    if (act === 'np-share') { openShareSheet({ kind: 'track', file, at: player.audio?.currentTime || 0 }); return; }
     if (act === 'np-edit-lyrics') { openLyricsSheet(file); return; }
     if (act === 'np-seek-memo') {
       const t = b.dataset.t;
@@ -6297,6 +6301,12 @@ function bindEvents() {
 
   // 공유 링크로 들어온 해시가 바뀌면 그 자리로 이동한다
   window.addEventListener('hashchange', () => { lastRoute = ''; applyRoute(); });
+
+  // 재생 화면 머리줄의 공유 버튼 — 지금 듣는 자리를 그대로 링크로
+  on('#sheetShare', 'click', () => {
+    if (!player?.current) { toast('재생 중인 보이스가 없어요'); return; }
+    openShareSheet({ kind: 'track', file: player.current, at: player.audio?.currentTime || 0 });
+  });
 
   $('#viewTabs').addEventListener('click', (e) => {
     const b = e.target.closest('.tab');
