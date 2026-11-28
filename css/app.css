@@ -1096,6 +1096,13 @@ body.selmode .btn-playall { opacity: 0; pointer-events: none; }
 }
 
 /* liver picker */
+.liver-top { display: flex; align-items: center; gap: 10px; }
+.liver-top .liverSeg { flex: 1 1 auto; }
+.liver-sort {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 2px;
+  padding: 4px 2px; font-size: 12.5px; font-weight: 600; color: var(--muted, #7b8190);
+}
+.liver-sort svg { width: 13px; height: 13px; transform: rotate(90deg); }
 .liverlist { margin-top: 2px; }
 .liver-row {
   display: flex; align-items: center; gap: 10px;

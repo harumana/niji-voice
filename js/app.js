@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 153;
+const APP_BUILD = 154;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -1932,7 +1932,7 @@ function liverInitial(name) {
 const LIVER_COLORS = {
   '甲斐田晴': '#4DD7E3',
   '緋八マナ': '#64C8F0',
-  '風楽奏斗': '#F0F0F5',
+  '風楽奏斗': '#FAD246',
   '魁星': '#0C6F72',
   '酒寄颯馬': '#BA6EA5',
   '葛葉': '#ACA7BB',
@@ -1952,6 +1952,48 @@ const LIVER_COLORS = {
   'リュール・ファクトゥール': '#FFBDC2',
   'ロビュスト・ファクトゥール': '#AED8F9',
 };
+
+/** 라이버 데뷔일 — にじさんじ 공식 라이버 목록의 데뷔일 */
+const LIVER_DEBUT = {
+  '叶': '2018-05-02',
+  '葛葉': '2018-07-30',
+  'エクス・アルビオ': '2019-05-17',
+  '甲斐田晴': '2020-04-02',
+  '風楽奏斗': '2022-07-13',
+  '緋八マナ': '2023-03-30',
+  '伊波ライ': '2023-04-26',
+  '魁星': '2024-03-12',
+  '榊ネス': '2024-03-12',
+  '酒寄颯馬': '2024-08-13',
+  '渚トラウト': '2024-08-13',
+  '皇れお': '2025-09-17',
+  '篠宮ゆの': '2025-09-17',
+  '城瀬いすみ': '2025-09-17',
+  '花籠つばさ': '2025-09-17',
+  '塚原大地': '2026-04-19',
+  '神永タイガ': '2026-08-27',
+  '山田龍一郎': '2026-08-27',
+  'リュール・ファクトゥール': '2026-11-27',
+  'ロビュスト・ファクトゥール': '2026-11-27',
+};
+
+/** 이름에서 데뷔일을 찾는다 — 모르는 이름은 뒤로 */
+function debutOf(name) {
+  const key = liverKey(String(name || ''));
+  if (LIVER_DEBUT[key]) return LIVER_DEBUT[key];
+  const hit = Object.keys(LIVER_DEBUT).find((k) => key.includes(k) || k.includes(key));
+  return hit ? LIVER_DEBUT[hit] : '';
+}
+
+/** 데뷔순 정렬 — 'old'는 오래된 순, 'new'는 최신 순 */
+function sortByDebut(rows, order) {
+  return rows.slice().sort((a, b) => {
+    const da = debutOf(a[0]) || '9999-99-99';
+    const db = debutOf(b[0]) || '9999-99-99';
+    const c = da.localeCompare(db) || a[0].localeCompare(b[0], 'ko', { numeric: true });
+    return order === 'new' ? -c : c;
+  });
+}
 
 /** '甲斐田晴(카이다 하루)' → '甲斐田晴' */
 /** 보이스 드라마·원본 백업처럼 라이버가 아닌 분류 폴더 */
@@ -2720,8 +2762,9 @@ function openLiverSheet() {
           <span class="liver-count">${n}</span>
           <span class="liver-check">${name === cur ? '<svg><use href="#i-check"/></svg>' : ''}</span>
         </div>`;
+  const order = personal.liverSort === 'new' ? 'new' : 'old';
   const listHTML = (which) => {
-    const rows = livers.filter(([name]) => units.has(name) === (which === 'unit'));
+    const rows = sortByDebut(livers.filter(([name]) => units.has(name) === (which === 'unit')), order);
     if (!rows.length) {
       return which === 'unit'
         ? '<div class="liver-empty">아직 유닛이 없어요. 보이스 드라마 태그를 읽는 중이면 잠시 뒤 다시 열어 주세요.</div>'
@@ -2730,9 +2773,12 @@ function openLiverSheet() {
     return rows.map(([name, n]) => row(name, n)).join('');
   };
   const body = openSheet('라이버 선택', `
-    <div class="seg liverSeg">
-      <button type="button" data-act="liver-tab" data-tab="liver" class="${tab === 'liver' ? 'is-on' : ''}">라이버</button>
-      <button type="button" data-act="liver-tab" data-tab="unit" class="${tab === 'unit' ? 'is-on' : ''}">유닛</button>
+    <div class="liver-top">
+      <div class="seg liverSeg">
+        <button type="button" data-act="liver-tab" data-tab="liver" class="${tab === 'liver' ? 'is-on' : ''}">라이버</button>
+        <button type="button" data-act="liver-tab" data-tab="unit" class="${tab === 'unit' ? 'is-on' : ''}">유닛</button>
+      </div>
+      <button type="button" class="liver-sort" data-act="liver-sort">${order === 'new' ? '최신순' : '오래된순'}<svg><use href="#i-chevron"/></svg></button>
     </div>
     <div class="liverlist" id="liverSheetList">${listHTML(tab)}</div>
   `, { tall: true });
@@ -2755,6 +2801,13 @@ function openLiverSheet() {
       const use = h.querySelector('use');
       if (use) use.setAttribute('href', on ? '#i-heart-fill' : '#i-heart');
       renderList();
+      return;
+    }
+    const so = e.target.closest('[data-act="liver-sort"]');
+    if (so) {
+      personal.liverSort = personal.liverSort === 'new' ? 'old' : 'new';
+      saveJSON(PERSONAL_KEY, personal);
+      openLiverSheet();   // 정렬을 바꿔 다시 그린다
       return;
     }
     const b = e.target.closest('[data-act="choose-liver"]');
