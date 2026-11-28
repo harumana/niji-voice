@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 151;
+const APP_BUILD = 152;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -2713,14 +2713,12 @@ function openLiverSheet() {
   const units = unitNames();
   const tab = state.liverSheetTab === 'unit' ? 'unit' : 'liver';
   const row = (name, n) => `
-        <div class="liver-row ${name === cur ? 'is-on' : ''}">
-          <button type="button" class="liver-pick" data-act="choose-liver" data-liver="${esc(name)}">
-            <span class="lib-avatar sm" style="${liverTone(name)}">${esc(liverInitial(name))}</span>
-            <span class="liver-name">${esc(name)}</span>
-            <span class="liver-count">${n}</span>
-            <span class="liver-check">${name === cur ? '<svg><use href="#i-check"/></svg>' : ''}</span>
-          </button>
+        <div class="liver-row ${name === cur ? 'is-on' : ''}" data-act="choose-liver" data-liver="${esc(name)}">
+          <span class="lib-avatar sm" style="${liverTone(name)}">${esc(liverInitial(name))}</span>
+          <span class="liver-name">${esc(name)}</span>
+          <span class="liver-count">${n}</span>
           <button type="button" class="liver-heart ${isFavLiver(name) ? 'is-on' : ''}" data-act="fav-row" data-liver="${esc(name)}" aria-label="즐겨찾기"><svg><use href="${isFavLiver(name) ? '#i-heart-fill' : '#i-heart'}"/></svg></button>
+          <span class="liver-check">${name === cur ? '<svg><use href="#i-check"/></svg>' : ''}</span>
         </div>`;
   const listHTML = (which) => {
     const rows = livers.filter(([name]) => units.has(name) === (which === 'unit'));

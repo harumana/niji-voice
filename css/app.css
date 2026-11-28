@@ -1098,21 +1098,19 @@ body.selmode .btn-playall { opacity: 0; pointer-events: none; }
 /* liver picker */
 .liverlist { margin-top: 2px; }
 .liver-row {
-  display: flex; align-items: center; gap: 4px;
-  width: 100%;
+  display: flex; align-items: center; gap: 10px;
+  width: 100%; min-height: 54px; padding: 8px 2px;
   border-bottom: 1px solid var(--line);
-}
-.liver-pick {
-  display: flex; align-items: center; gap: 12px;
-  flex: 1 1 auto; min-width: 0; min-height: 54px; padding: 8px 2px;
-  text-align: left;
+  text-align: left; cursor: pointer;
 }
 .liver-heart {
-  flex: 0 0 auto; width: 38px; height: 38px; display: grid; place-items: center;
-  border-radius: 10px; color: #ffb3c8;
+  flex: 0 0 auto; width: 22px; height: 22px; margin-left: -2px;
+  display: grid; place-items: center; border-radius: 6px;
+  color: #e9c9d3; transition: color .15s, transform .15s;
 }
-.liver-heart svg { width: 19px; height: 19px; }
-.liver-heart.is-on { color: #f2477e; background: #fff0f4; }
+.liver-heart svg { width: 14px; height: 14px; }
+.liver-heart.is-on { color: #f2477e; }
+.liver-heart:active { transform: scale(.88); }
 .liver-row:last-child { border-bottom: 0; }
 .liver-name {
   flex: 1 1 auto; min-width: 0;
