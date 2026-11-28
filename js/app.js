@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 163;
+const APP_BUILD = 164;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -2652,15 +2652,19 @@ function renderThemeDetail(tag) {
   const area = $('#listArea');
   const files = state.files.filter((f) => themeOf(f).includes(tag));
   if (!files.length) { state.openTheme = null; return renderCollection(); }
+  const shortLiver = (n) => String(n || '기타').replace(/\s*\([^)]*\)\s*$/, '');
+  // 유닛 보이스는 라이버 여럿이 한 파일에 걸려 있다 — 라이버마다 복제하지 않고 유닛 하나로 묶는다
   const byLiver = new Map();
   for (const f of files) {
-    for (const k of liversOf(f)) {
-      if (!byLiver.has(k)) byLiver.set(k, []);
-      byLiver.get(k).push(f);
-    }
+    const ls = liversOf(f);
+    const key = ls.length > 1
+      ? (unitOfFile(f) || ls.map(shortLiver).join(' · '))
+      : (ls[0] || '기타');
+    if (!byLiver.has(key)) byLiver.set(key, []);
+    byLiver.get(key).push(f);
   }
+  const liverCount = new Set(files.flatMap((f) => liversOf(f))).size;
   const compact = state.themeCompact !== false;
-  const shortLiver = (n) => String(n || '기타').replace(/\s*\([^)]*\)\s*$/, '');
   const playBtn = (liver) => `<button type="button" class="ttrk-play" data-act="theme-liver-play" data-liver="${esc(liver)}" aria-label="${esc(shortLiver(liver))} 전체 재생" title="이 라이버 트랙 전부 이어 듣기"><svg><use href="#i-play"/></svg></button>`;
   const cells = [...byLiver.entries()].map(([liver, list]) => `
     <div class="tcell">
@@ -2676,7 +2680,7 @@ function renderThemeDetail(tag) {
       <button type="button" class="sd-ico back" data-act="close-theme" aria-label="뒤로"><svg><use href="#i-chevron"/></svg></button>
     </div>
     <h2 class="sd-title">${esc(tag)}</h2>
-    <div class="sd-meta">보이스 ${files.length}개 · 라이버 ${byLiver.size}명
+    <div class="sd-meta">보이스 ${files.length}개 · 라이버 ${liverCount}명
       <span class="theme-view">
         <button type="button" class="${compact ? 'is-on' : ''}" data-act="theme-view" data-compact="1">요약</button>
         <button type="button" class="${compact ? '' : 'is-on'}" data-act="theme-view" data-compact="0">목록</button>
