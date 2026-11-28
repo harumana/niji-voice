@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 178;
+const APP_BUILD = 179;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -461,7 +461,9 @@ const currentUserEmail = () => String(drive?.hint || personal.lastEmail || '').t
 let personalPushTimer = null;
 function pushPersonalToCloud(force = false) {
   clearTimeout(personalPushTimer);
+  personalPushTimer = null;
   const run = () => {
+    personalPushTimer = null;
     if (!priv || !(drive?.connected || drive?.token)) return;
     try { priv.setPersonal({ favorites: personal.favorites, favLivers: personal.favLivers || [], playlists: personal.playlists }); } catch {}
   };
@@ -477,6 +479,7 @@ function savePersonal(force = false) {
 /** 드라이브에 남아 있던 이 계정의 즐겨찾기·재생목록을 화면 상태로 가져온다 */
 function applyPersonalFromCloud() {
   if (!priv) return false;
+  if (personalPushTimer) return false;   // 아직 드라이브로 올리지 않은 방금의 변경이 있다
   const p = priv.personalOf?.();
   if (!p) return false;
   const hasCloud = (p.personalAt || '') || Object.keys(p.favorites || {}).length || (p.favLivers || []).length || (p.playlists || []).length;
@@ -550,7 +553,7 @@ const state = {
   folderMap: new Map(),
   view: 'all',
   search: '',
-  sort: 'recent',
+  sort: personal.fileSort === 'name' ? 'name' : 'recent',
   filters: { year: new Set(), liver: new Set(), tag: new Set() },
   openFilters: new Set(),
   filterBarOpen: false,
@@ -702,6 +705,10 @@ async function loadLive({ interactive = false, silent = false } = {}) {
     meta.onChange(() => saveMetaCache(meta.data));
     state.mode = 'live';
     state.liveError = '';
+    // 이 계정의 개인 설정(즐겨찾기·재생목록·나만 보기 메모)도 드라이브에서 먼저 맞춘다
+    // (이걸 빼면 새 기기에서 즐겨찾기가 비어 보이고, 별을 하나 누르는 순간 빈 목록이 드라이브를 덮는다)
+    try { await priv.load(); } catch {}
+    applyPersonalFromCloud();
     // 다음부터는 바뀐 것만 받도록 기준 토큰을 저장하고, 달라진 파일의 자막 캐시를 비운다
     const changed = new Set();
     if (prevFiles.size) {
@@ -1621,30 +1628,22 @@ function renderListInner() {
   if (state.view === 'notes') return renderNotes();
   if (state.view === 'lyrics') return renderLyricsView();
 
-  let files;
-  if (state.view === 'fav') {
-    state.view = 'playlists';
-    state.openPlaylistId = 'fav';
-    return renderPlaylists();
-  }
-  {
-    files = visibleFiles();
-    if (!files.length) {
-      if (!state.files.length) {
-        area.innerHTML = emptyHTML({
-            icon: '📂', title: '이 폴더에는 오디오 파일이 없어요',
-            desc: '연결된 폴더에 mp3 파일이 있는지 확인해 주세요.<br>폴더 ID가 다르면 설정에서 바꿀 수 있어요.',
-            actions: `<button class="btn-line primary" data-act="connect">Google 계정 연결</button>`,
-          });
-      } else {
-        area.innerHTML = emptyHTML({
-          icon: '🔍', title: '조건에 맞는 파일이 없어요',
-          desc: '검색어나 필터를 바꿔 보세요.',
-          actions: `<button class="btn-line" data-act="reset-search">검색·필터 초기화</button>`,
-        });
-      }
-      return;
+  const files = visibleFiles();
+  if (!files.length) {
+    if (!state.files.length) {
+      area.innerHTML = emptyHTML({
+        icon: '📂', title: '이 폴더에는 오디오 파일이 없어요',
+        desc: '연결된 폴더에 mp3 파일이 있는지 확인해 주세요.<br>폴더 ID가 다르면 설정에서 바꿀 수 있어요.',
+        actions: `<button class="btn-line primary" data-act="connect">Google 계정 연결</button>`,
+      });
+    } else {
+      area.innerHTML = emptyHTML({
+        icon: '🔍', title: '조건에 맞는 파일이 없어요',
+        desc: '검색어나 필터를 바꿔 보세요.',
+        actions: `<button class="btn-line" data-act="reset-search">검색·필터 초기화</button>`,
+      });
     }
+    return;
   }
 
   const sortLabel = state.sort === 'name' ? '이름순' : '최신순';
@@ -1743,21 +1742,6 @@ function renderPlaylists() {
     <div style="padding:12px 4px"><button class="btn-secondary" data-act="pl-new">+ 새 재생목록</button></div>`;
 }
 
-function folderModeBar(mode, count = null) {
-  const n = count == null ? state.files.length : count;
-  return `<div class="colhead">
-    <span class="colcount">${n}개</span>
-  </div>`;
-}
-
-/** 전체 보기에서 폴더 트리로 보는 토글 */
-function folderToggle() {
-  return `<label class="checkline">
-    <input type="checkbox" data-act="folder-mode" ${state.folderMode === 'tree' ? 'checked' : ''} />
-    <span>폴더별 보기</span>
-  </label>`;
-}
-
 /** 목록 머리 오른쪽에 붙는 컴팩트 토글 */
 function folderToggleInline() {
   const on = state.folderMode === 'tree';
@@ -1833,18 +1817,19 @@ function queueCover(fileId) {
   if (!fileId || state.mode !== 'live') return;
   const file = fileById(fileId);
   if (!file) return;
-  const hasFolderCover = !!(file.folderCoverId || (file.parentId && coverMap().has(file.parentId)));
-  const canAskFolder = drive.connected && !!file.parentId && !coverMiss().has(file.parentId);
-  // 폴더도 못 물어보고 아는 커버도 없으면 할 수 있는 게 없다
-  if (!canAskFolder && !hasFolderCover) return;
   const key = seriesKeyOf(file);
   if (seriesCover.has(key)) { paintSeries(key); return; }
+  // 폴더에 묻기 전에, 이미 읽어 둔 mp3 안의 아트가 있으면 그것부터 쓴다 (오프라인에서도 커버가 뜬다)
   const own = parsedCache.get(fileId);
   if (own?.thumb || own?.coverUrl) {
     rememberSeriesCover(file, { thumb: own.thumb || own.coverUrl, full: own.coverUrl || own.thumb });
     paintSeries(key);
     return;
   }
+  const hasFolderCover = !!(file.folderCoverId || (file.parentId && coverMap().has(file.parentId)));
+  const canAskFolder = drive.connected && !!file.parentId && !coverMiss().has(file.parentId);
+  // 폴더도 못 물어보고 아는 커버도 없으면 할 수 있는 게 없다
+  if (!canAskFolder && !hasFolderCover) return;
   // mp3에 아트가 없다고 기록돼 있어도 폴더 커버는 따로 시도한다
   if (seriesPending.has(key) || coverQueue.includes(key)) return;
   coverQueue.push(key);
@@ -3637,7 +3622,7 @@ function saveSession(force = false) {
   });
 }
 
-const uiLast = { id: null, title: '', sub: '', thumb: '', flags: '', playKey: '' };
+const uiLast = { id: null, title: '', sub: '', thumb: '', flags: '', playKey: '', npArt: '' };
 
 function updatePlayerUI(st) {
   const bar = $('#playerBar');
@@ -3765,14 +3750,20 @@ function openSheet(title, html, { tall = false, full = false } = {}) {
   const old = $('#sheetBody');
   // 시트가 이미 떠 있으면 지금 화면을 접어 두고 그 위에 겹쳐 연다 (닫으면 이전 화면으로 돌아간다)
   if (!overlay.hidden && old) {
-    ui.stack.push({
-      body: old,
-      title: $('#sheetTitle').textContent,
-      sheet: old.dataset.owner || ui.sheet,
-      full: sheetEl.classList.contains('is-full'),
-      tall: sheetEl.classList.contains('is-tall'),
-    });
-    old.remove();
+    // 같은 화면을 다시 그리는 경우(정렬 토글·태그 추가·다음 곡으로 넘어감 등)는 겹쳐 쌓지 않고
+    // 그 자리에서 바꾼다. 쌓아 두면 닫아도 같은 화면이 다시 나와 두 번 닫아야 한다.
+    if (old.dataset.owner && old.dataset.owner === (ui.sheet || '')) {
+      old.remove();
+    } else {
+      ui.stack.push({
+        body: old,
+        title: $('#sheetTitle').textContent,
+        sheet: old.dataset.owner || ui.sheet,
+        full: sheetEl.classList.contains('is-full'),
+        tall: sheetEl.classList.contains('is-tall'),
+      });
+      old.remove();
+    }
   } else if (old) {
     old.remove();
     ui.stack = [];
@@ -4060,7 +4051,7 @@ function openSettings() {
         <details class="set-acc">
           <summary>정보<span class="acc-sub">개인정보·버전</span></summary>
           <div class="acc-in">
-            <p class="set-hint">음원·자막·메모는 이 브라우저와 내 Google 드라이브에만 있고, 서버로 보내지 않아요. 즐겨찾기·재생목록·닉네임은 이 기기에만 저장돼요.</p>
+            <p class="set-hint">음원·자막·메모는 이 브라우저와 내 Google 드라이브에만 있고, 서버로 보내지 않아요. 즐겨찾기·재생목록·나만 보기 메모는 내 드라이브의 개인 파일에 저장돼서 다른 기기에서 로그인해도 그대로 이어져요.</p>
             <p class="set-hint">나만 보기 메모는 내 드라이브의 <b>${PRIVATE_META_NAME}</b> 에만 저장되고 다른 사람에게는 보이지 않아요. 공유 메모·태그는 <b>${META_NAME}</b> 에 저장되어 같은 드라이브를 연결한 사람과 함께 봐요.</p>
             <p class="set-hint" style="margin-top:14px">NIJI VOICE ${APP_VERSION} · build ${APP_BUILD}</p>
           </div>
@@ -4504,8 +4495,8 @@ function jumpToFilter({ tag = '', liver = '' } = {}) {
 function openLyricsSheet(file) {
   const rec = parsedCache.get(file.id);
   if (!rec && !cachedEmpty.has(file.id) && state.mode === 'live') {
-    openSheet('자막', '<div class="loading"><span class="spin-ico"></span>자막을 읽는 중…</div>', { tall: true });
     ui.sheet = 'lyrics';
+    openSheet('자막', '<div class="loading"><span class="spin-ico"></span>자막을 읽는 중…</div>', { tall: true });
     loadParsed(file)
       .then(() => { if (ui.sheet === 'lyrics') openLyricsSheet(file); })
       .catch((e) => { toast(e?.message || '자막을 읽지 못했어요.', { err: true }); closeSheet(); });
@@ -4871,6 +4862,7 @@ function syncMiniCover(npEl) {
   if (h < 64) npEl.classList.add('is-mini');
 }
 
+let panelResizeHandler = null;
 function bindPanelDrag(body) {
   const drag = body.querySelector('#npDrag');
   const panel = body.querySelector('#npPanel');
@@ -4908,7 +4900,10 @@ function bindPanelDrag(body) {
     miniRaf = requestAnimationFrame(() => { miniRaf = 0; syncMiniCover(npEl); });
   };
   queueMiniSync();
-  window.addEventListener('resize', () => { queueMiniSync(); applySaved(); });
+  // 재생 화면을 열 때마다 resize 핸들러가 쌓이지 않게 이전 것을 먼저 뗀다
+  if (panelResizeHandler) window.removeEventListener('resize', panelResizeHandler);
+  panelResizeHandler = () => { queueMiniSync(); applySaved(); };
+  window.addEventListener('resize', panelResizeHandler);
 
   let startY = 0;
   let startH = 0;
@@ -5521,12 +5516,24 @@ function updateNowSheet(st) {
   }
   const sub = $('#npSub');
   if (sub) sub.textContent = nowSubText(cur, p);
-  const cov = $('#npCover');
-  if (cov) {
-    const url = coverOf(cur).thumb || '';
-    const img = cov.querySelector('img');
-    if (url && (!img || img.getAttribute('src') !== url)) cov.innerHTML = `<img src="${url}" alt="" decoding="async" />`;
-    else if (!url && !img) cov.innerHTML = '<svg><use href="#i-mic"/></svg>';
+  const cov = coverOf(cur);
+  const artKey = `${cov.full || ''}|${cov.thumb || ''}`;
+  if (uiLast.npArt !== artKey) {
+    uiLast.npArt = artKey;
+    const bigUrl = cov.full || cov.thumb || '';
+    const smallUrl = cov.thumb || cov.full || '';
+    const big = $('#npArt');
+    if (big) {
+      big.innerHTML = bigUrl
+        ? `<img src="${bigUrl}" alt="" decoding="async" />`
+        : '<span class="np-art-empty"><svg><use href="#i-mic"/></svg></span>';
+    }
+    const mini = $('#npMini');
+    if (mini) {
+      mini.innerHTML = smallUrl
+        ? `<img src="${smallUrl}" alt="" decoding="async" />`
+        : '<svg><use href="#i-mic"/></svg>';
+    }
   }
 }
 
@@ -5726,37 +5733,18 @@ function openSortSheet() {
       savePersonal();
     } else {
       state.sort = key === 'name' ? 'name' : 'recent';
+      personal.fileSort = state.sort;
+      savePersonal();
     }
     closeSheet();
     renderList();
   });
 }
 
-function openSleep() {
-  const st = player?.sleep || {};
-  const body = openSheet('취침 타이머 🌙', `
-    <p class="note">설정한 시간이 지나면 재생이 자동으로 멈춰요.</p>
-    <div class="chiprow" style="margin-top:14px">
-      ${[15, 30, 60].map((m) => `<button class="chip ${st.mode === m ? 'is-on' : ''}" data-act="sleep" data-min="${m}">${m}분</button>`).join('')}
-      <button class="chip ${st.mode === 'track' ? 'is-on' : ''}" data-act="sleep" data-min="track">현재 트랙 끝나면</button>
-      <button class="chip" data-act="sleep" data-min="off">해제</button>
-    </div>
-    ${st.endsAt ? `<p class="note" style="margin-top:14px">남은 시간 ${fmtLeft(st.endsAt)}</p>` : ''}
-  `);
-  body.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-act="sleep"]');
-    if (!b) return;
-    const v = b.dataset.min;
-    if (v === 'off') { player.clearSleep(); toast('타이머를 해제했어요'); }
-    else if (v === 'track') { player.setSleep('track'); toast('현재 트랙이 끝나면 정지해요'); }
-    else { player.setSleep(Number(v)); toast(`${v}분 뒤 정지해요`); }
-    closeSheet();
-  });
-}
-
 /* playlist picker */
 function openPlaylistPicker(fileIds) {
   const ids = Array.isArray(fileIds) ? fileIds : [fileIds];
+  ui.sheet = 'plpick';
   const body = openSheet('재생목록에 추가', `
     ${personal.playlists.map((p) => `<button class="pl-row" data-act="pick" data-id="${esc(p.id)}">
       <span class="pl-ico"><svg><use href="#i-list"/></svg></span>
@@ -6018,8 +6006,7 @@ async function refreshCurrentView() {
 
   $('#btnRefresh').addEventListener('click', refreshCurrentView);
 
-  $('#btnSettings').addEventListener('click', openSettings);
-  $('#btnNick').addEventListener('click', openNickname);
+  $('#btnSettings').addEventListener('click', openSettings);  $('#btnNick').addEventListener('click', openNickname);
   $('#connState').addEventListener('click', () => {
     if (settings.clientId && !drive.connected) loadLive({ interactive: true }).catch(() => {});
     else openSettings();
@@ -6114,12 +6101,6 @@ async function refreshCurrentView() {
     }
   });
 
-  window.addEventListener('error', (e) => {
-    (window.__errors ||= []).push(String(e.message || e.error));
-  });
-  window.addEventListener('unhandledrejection', (e) => {
-    (window.__errors ||= []).push('promise: ' + String(e.reason?.message || e.reason));
-  });
 }
 
 let lastMetaRefresh = 0;
@@ -6129,6 +6110,7 @@ async function refreshMetaOnly() {
     await shared.load();
     syncProfileFromGoogle();
     try { await priv.load(); } catch {}
+    applyPersonalFromCloud();
     lastMetaRefresh = Date.now();
     saveMetaCache(shared?.data);
     renderList();
@@ -6153,6 +6135,7 @@ async function refresh(manual = false) {
     await shared.load();
     syncProfileFromGoogle();
     try { await priv.load(); } catch {}
+    applyPersonalFromCloud();
     lastMetaRefresh = Date.now();
     saveMetaCache(shared?.data);
     state.fromCache = false;
