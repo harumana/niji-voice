@@ -3837,7 +3837,7 @@ function updatePlayerUI(st) {
     const flagsHTML = [
       st.loading ? '<span class="pflag">불러오는 중…</span>' : '',
       st.ab.a != null ? `<span class="pflag">A–B ${fmtTime(st.ab.a)} ~ ${st.ab.b != null ? fmtTime(st.ab.b) : '…'}<button data-act="ab-clear">✕</button></span>` : '',
-      st.sleep.mode ? `<span class="pflag timer">${st.sleep.mode === 'track' ? '트랙 끝나면 정지' : '취침 ' + fmtLeft(st.sleep.endsAt)}<button data-act="sleep-clear">✕</button></span>` : '',
+      st.sleep.mode ? `<span class="pflag timer">${st.sleep.mode === 'track' ? '이 트랙 끝나면 정지' : '취침 ' + fmtLeft(st.sleep.endsAt)}<button data-act="sleep-clear">✕</button></span>` : '',
       cur && offlineIds.has(cur.id) ? '<span class="pflag">오프라인</span>' : '',
     ].join('');
     if (uiLast.flags !== flagsHTML) { uiLast.flags = flagsHTML; flags.innerHTML = flagsHTML; }
