@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 138;
+const APP_BUILD = 139;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -2050,6 +2050,74 @@ function isGroupVoiceFile(f, p = null) {
   try { return liversOf(f).length >= 2; } catch (e) { return false; }
 }
 
+/* ── 통합 목차(_niji_voice_index.json) ──────────────────────────── */
+const INDEX_NAME = '_niji_voice_index.json';
+let indexInfo = { at: '', items: 0, missing: 0, units: [] };
+
+/** 목차에 넣을 데이터 — 남의 비공개 메모 같은 건 절대 넣지 않는다 */
+function buildIndexData() {
+  const table = collectUnits();
+  const rows = [];
+  for (const f of state.files) {
+    const p = parsedCache.get(f.id) || {};
+    const units = unitsOf(f);
+    const basis = units.length ? ((table.get(units[0]) || {}).basis || 'tag') : 'none';
+    const missing = [];
+    if (!p.artist) missing.push('TPE1');
+    if (!p.albumArtist) missing.push('TPE2');
+    if (!p.album) missing.push('TALB');
+    rows.push({
+      fileId: f.id,
+      name: f.name,
+      path: (f.path || []).join(' / '),
+      album: p.album || '',
+      track: p.track || '',
+      unit: units.join(', '),
+      livers: String(p.artist || '').split(/\s*[/,·]\s*/).map((x) => x.trim()).filter(Boolean),
+      tags: { TPE1: !!p.artist, TPE2: !!p.albumArtist, TALB: !!p.album },
+      missing,
+      basis,
+    });
+  }
+  return {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    counts: {
+      files: rows.length,
+      folders: state.folders.length,
+      units: [...collectUnits().keys()],
+      missingTags: rows.filter((r) => r.missing.length).length,
+    },
+    items: rows,
+  };
+}
+
+async function writeIndex({ quiet = false } = {}) {
+  if (!drive.connected) { if (!quiet) toast('드라이브 연결이 필요해요', { err: true }); return null; }
+  const data = buildIndexData();
+  const text = JSON.stringify(data, null, 1);
+  const found = await drive.findChildByName(state.rootId, INDEX_NAME);
+  if (found) await drive.updateJsonFile(found.id, text);
+  else await drive.createJsonFile(state.rootId, INDEX_NAME, text);
+  indexInfo = { at: data.updatedAt, items: data.counts.files, missing: data.counts.missingTags, units: data.counts.units };
+  if (!quiet) toast(`목차를 새로 만들었어요 — ${indexInfo.items}개 항목`);
+  return data;
+}
+
+/** 앱을 열 때 목차가 있으면 먼저 읽어 두고, 마지막 갱신 시각을 보여 준다 */
+async function readIndexHead() {
+  try {
+    if (!drive.connected) return;
+    const found = await drive.findChildByName(state.rootId, INDEX_NAME);
+    if (!found) return;
+    const data = JSON.parse(await drive.getText(found.id));
+    indexInfo = {
+      at: data.updatedAt || '', items: data.counts?.files || (data.items || []).length,
+      missing: data.counts?.missingTags || 0, units: data.counts?.units || [],
+    };
+  } catch {}
+}
+
 /** 유닛 표시 이름 하나로 정리한다 (Heroes of the East → Oriens) */
 function unitCanonical(name) {
   const raw = String(name || '').trim();
@@ -2110,14 +2178,18 @@ function collectUnits() {
     const p = parsedCache.get(f.id) || {};
     const group = isGroupVoiceFile(f, p) || !!f.notLiver;
     if (!group) continue;
-    for (const name of unitsFromPath(f, liverNorms)) add(name, 'folder', f);
+    // 1순위: 그룹 아티스트(TPE2) 태그
+    let fromTag = 0;
     const tpe2 = String(p.albumArtist || '').split(/\s*[/,·]\s*/).map((x) => x.trim()).filter(Boolean);
     for (const raw of tpe2) {
       const n = normName(raw);
       const bare = normName(liverKey(raw));
       if (!n || liverNorms.has(n) || (bare && liverNorms.has(bare))) continue;
       add(unitCanonical(raw), 'tpe2', f);
+      fromTag += 1;
     }
+    // 2순위: 태그가 비었을 때만 폴더명으로 추정 (추정한 파일은 근거를 'folder'로 남긴다)
+    if (!fromTag) for (const name of unitsFromPath(f, liverNorms)) add(name, 'folder', f);
     const hay = normName([p.albumArtist, p.album, p.artist, (f.path || []).slice(1).join(' ')].join(' '));
     for (const e of UNIT_MEMBERS) {
       if (!e.keys.some((k) => { const kn = normName(k); return kn && hay.includes(kn); })) continue;
@@ -3524,6 +3596,14 @@ function openSettings() {
               <p class="hint">기본은 꺼짐 — 태깅 전 원본 사본이 목록에서 빠져 중복이 줄어요.</p>
             </div>
             <div class="field">
+              <label>통합 목차</label>
+              <div class="row">
+                <span class="set-hint" id="indexInfo" style="margin:0;flex:1 1 auto">${indexInfo.at ? `${indexInfo.items}개 항목 · ${esc(fmtDate(indexInfo.at))} 갱신` : '아직 없어요'}</span>
+                <button class="mini" data-act="index-build">새로고침</button>
+              </div>
+              <p class="hint">드라이브에 <b>${INDEX_NAME}</b> 로 저장돼요. 폴더·작품·트랙·유닛·참여 라이버·태그 누락을 담아요.</p>
+            </div>
+            <div class="field">
               <label>유닛 진단</label>
               <button class="mini" data-act="unit-diag">인식된 유닛 보기</button>
               <div id="unitDiagList" class="set-hint" style="margin-top:8px"></div>
@@ -3620,6 +3700,14 @@ function openSettings() {
           renderList();
         })
         .catch((e) => toast(`지우지 못했어요: ${e?.message || e}`, { err: true }));
+    }
+    if (act === 'index-build') {
+      const el = $('#indexInfo');
+      if (el) el.textContent = '만드는 중…';
+      writeIndex().then((d) => {
+        const box = $('#indexInfo');
+        if (box && d) box.textContent = `${d.counts.files}개 항목 · 태그 누락 ${d.counts.missingTags} · 방금 갱신`;
+      }).catch((e) => toast(`목차를 만들지 못했어요: ${e?.message || e}`, { err: true }));
     }
     if (act === 'unit-diag') {
       const el = $('#unitDiagList');
@@ -6085,6 +6173,7 @@ async function boot() {
         watchCovers();
         // 토큰이 늦게 붙은 경우 — 저장 목록만 있던 때 못 읽은 드라마 태그를 이제 읽는다
         scanCategoryLivers();
+        readIndexHead();
         // 저장해 둔 목록은 영구 캐시로 쓴다 — 새로 받는 건 자동 새로고침을 켠 경우뿐
         if (fromCache) {
           if (personal.autoSync) loadLive({ interactive: false, silent: true }).catch(() => {});
