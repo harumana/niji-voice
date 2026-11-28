@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 135;
+const APP_BUILD = 136;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -2045,127 +2045,91 @@ const UNIT_MEMBERS = [
 
 /** 유닛 표시 이름 하나로 정리한다 (Heroes of the East → Oriens) */
 function unitCanonical(name) {
-  const n = normName(name);
-  if (!n) return '';
+  const raw = String(name || '').trim();
+  const n = normName(raw);
+  const bare = normName(liverKey(raw));
   for (const e of UNIT_MEMBERS) {
-    if (e.keys.some((k) => normName(k) === n)) return e.name;
+    if (e.keys.some((k) => { const kn = normName(k); return kn && (kn === n || kn === bare); })) return e.name;
   }
-  return String(name || '').trim();
-}
-
-/** 폴더 이름에 유닛 이름이 들어 있으면 태그를 아직 안 읽어도 유닛으로 알아본다 */
-function unitsFromPath(f) {
-  const segs = (Array.isArray(f?.path) ? f.path : []).slice(1);
-  if (!segs.length) return [];
-  const out = [];
-  for (const seg of segs) {
-    const n = normName(String(seg || '').replace(/^\d{1,2}[_\s\-]+/, ''));
-    if (!n) continue;
-    for (const entry of UNIT_MEMBERS) {
-      if (out.includes(entry.name)) continue;
-      if (entry.keys.some((k) => { const kn = normName(k); return kn && n.includes(kn); })) out.push(entry.name);
-    }
-  }
-  return out;
-}
-
-/** 이 파일 내용(hay)이 가리키는 유닛의 멤버 라이버들 — 드라이브에 폴더가 있는 이름만 */
-function unitMemberLivers(hay, liverNames = null) {
-  if (!hay) return [];
-  const names = liverNames || liverFolderNames();
-  const out = [];
-  for (const u of UNIT_MEMBERS) {
-    if (!u.keys.some((k) => hay.includes(normName(k)))) continue;
-    for (const member of u.members) {
-      const key = normName(liverKey(member));
-      const folder = names.find((name) => normName(liverKey(name)) === key);
-      if (folder && !out.includes(folder)) out.push(folder);
-    }
-  }
-  return out;
-}
-
-/** 이 파일이 들어가는 라이버들 — 폴더가 분류 폴더면 메타데이터에서 참여 라이버를 찾는다 */
-function liversOf(f) {
-  if (!f) return [];
-  const own = f.liver || '기타';
-  if (isLiverName(liverKey(own))) return [own];
-  if (f._liverTried) return f._livers || [];
-  const p = parsedCache.get(f.id) || {};
-  // 태그를 아직 못 읽어도 폴더 이름만으로 참여 라이버를 찾아본다 (드라마 폴더가 모아보기에 비지 않게)
-  const names = liverFolderNames();
-  const hay = normName([p.artist, p.albumArtist, p.album, displayName(f.name), (f.path || []).slice(1).join(' ')].join(' '));
-  const hits = names.filter((name) => liverAliases(name).some((a) => a && hay.includes(a)));
-  const viaUnit = unitMemberLivers(hay, names);
-  const merged = [...new Set([...hits, ...viaUnit])];
-  f._livers = merged.length ? merged : [own];   // 참여 라이버를 못 찾으면 분류 폴더에 그대로 둔다
-  f._liverTried = true;
-  return merged;
-}
-
-/** 여러 라이버가 함께 낸 보이스인가 — 아티스트에 구분자가 있거나 2명 이상이 귀속된다 */
-function isGroupVoiceFile(f, p = null) {
-  const parsed = p || parsedCache.get(f.id) || {};
-  if (/[/,·]/.test(String(parsed.artist || ''))) return true;
-  try { return liversOf(f).length >= 2; } catch (e) { return false; }
+  return raw;
 }
 
 /**
- * 그룹아티스트(TPE2)로 묶이는 유닛 — 오리엔스처럼 여러 라이버가 함께 낸 보이스.
- * 개인 라이버 이름이 TPE2에 들어 있어도 유닛이 되지 않는다.
- *  1) 개인 라이버 폴더명·본명(liverKey)과 겹치면 제외
- *  2) 실제로 여러 라이버가 참여한 단체 보이스나, 보이스 드라마 같은 단체 분류 폴더의 보이스가 하나도 없으면 제외
+ * 분류 폴더 아래 하위 폴더 이름에서 유닛 이름을 뽑는다.
+ * '2025_Oriens_学パロ…' → 'Oriens', 'すぷれあ(스푸레아)' → 'すぷれあ'
+ * 개인 라이버 폴더 이름과 겹치면 유닛이 아니다.
  */
-function unitNames() {
-  try {
-    const liverNorms = new Set(liverFolderNames().flatMap(liverAliases));
-    const found = new Map(); // 표시 이름 → 진짜 유닛인가
-    for (const f of state.files) {
-      const p = parsedCache.get(f.id) || {};
-      const u = p.albumArtist;
-      if (!u) continue;
-      for (const part of String(u).split(/\s*[/,·]\s*/)) {
-        const name = unitCanonical(part.trim());
-        if (!name) continue;
-        const n = normName(name);
-        const bare = normName(liverKey(name));
-        if (!n) continue;
-        if (liverNorms.has(n) || (bare && liverNorms.has(bare))) continue; // 개인 라이버 이름
-        const own = normName(liverKey(f.liver || ''));
-        if (!f.notLiver && own && (n === own || bare === own)) continue;  // 개인 폴더에 든 본인 이름
-        const group = isGroupVoiceFile(f, p) || !!f.notLiver;             // 단체 보이스 또는 단체 분류 폴더
-        found.set(name, group || !!found.get(name));
-      }
-      // 태그를 아직 안 읽었어도 폴더 이름으로 유닛을 채운다 (캐시가 비어도 유닛 탭이 비지 않게)
-      if (isGroupVoiceFile(f, p) || !!f.notLiver) {
-        for (const name of unitsFromPath(f)) if (!found.get(name)) found.set(name, true);
-        // 앨범(TALB)·아티스트(TPE1)에 유닛 이름이 들어 있는 경우도 유닛으로 본다
-        const hay2 = normName([p.albumArtist, p.album, p.artist].join(' '));
-        for (const e of UNIT_MEMBERS) {
-          if (found.get(e.name)) continue;
-          if (liverNorms.has(normName(e.name))) continue;
-          if (e.keys.some((k) => { const kn = normName(k); return kn && hay2.includes(kn); })) found.set(e.name, true);
-        }
-      }
+function unitsFromPath(f, liverNorms = null) {
+  const norms = liverNorms || new Set(liverFolderNames().flatMap(liverAliases));
+  const segs = (Array.isArray(f?.path) ? f.path : []).slice(1);
+  const out = [];
+  for (const seg of segs) {
+    const raw = String(seg || '').replace(/^\d{1,2}[_\s\-]+/, '').trim();
+    if (!raw) continue;
+    const cand = raw.split('_')[0].trim();
+    if (!cand) continue;
+    const n = normName(cand);
+    const bare = normName(liverKey(cand));
+    if (!n || n.length < 2) continue;
+    if (norms.has(n) || (bare && norms.has(bare))) continue;          // 개인 라이버 이름
+    if (/^(ボイスドラマ|보이스드라마|원본백업|기타|その他)$/.test(bare)) continue;
+    const name = unitCanonical(cand);
+    if (name && !out.includes(name)) out.push(name);
+  }
+  return out;
+}
+
+/**
+ * 유닛 목록 — 표에 없어도 폴더명·TPE2만으로 잡는다.
+ * 근거(basis): folder(폴더명) · tpe2(그룹 아티스트 태그) · table(UNIT_MEMBERS)
+ * 결과는 파일 목록·태그 캐시가 같으면 그대로 재사용한다 (다시 열어도 유지).
+ */
+let unitCache = { key: '', map: new Map() };
+function collectUnits() {
+  const key = `${state.files.length}|${parsedCache.size}|${state.folders.length}|${state.rootId}|${state.cachedAt}`;
+  if (unitCache.key === key) return unitCache.map;
+  const liverNorms = new Set(liverFolderNames().flatMap(liverAliases));
+  const map = new Map();   // 이름 -> { basis, ids }
+  const rank = (b) => (b === 'folder' ? 0 : b === 'tpe2' ? 1 : 2);
+  const add = (name, basis, f) => {
+    if (!name) return;
+    const cur = map.get(name);
+    if (!cur) { map.set(name, { basis, ids: new Set([f.id]) }); return; }
+    cur.ids.add(f.id);
+    if (rank(basis) < rank(cur.basis)) cur.basis = basis;
+  };
+  for (const f of state.files) {
+    const p = parsedCache.get(f.id) || {};
+    const group = isGroupVoiceFile(f, p) || !!f.notLiver;
+    if (!group) continue;
+    for (const name of unitsFromPath(f, liverNorms)) add(name, 'folder', f);
+    const tpe2 = String(p.albumArtist || '').split(/\s*[/,·]\s*/).map((x) => x.trim()).filter(Boolean);
+    for (const raw of tpe2) {
+      const n = normName(raw);
+      const bare = normName(liverKey(raw));
+      if (!n || liverNorms.has(n) || (bare && liverNorms.has(bare))) continue;
+      add(unitCanonical(raw), 'tpe2', f);
     }
-    return new Set([...found].filter(([, group]) => group).map(([name]) => name));
-  } catch (e) { return new Set(); }
+    const hay = normName([p.albumArtist, p.album, p.artist, (f.path || []).slice(1).join(' ')].join(' '));
+    for (const e of UNIT_MEMBERS) {
+      if (!e.keys.some((k) => { const kn = normName(k); return kn && hay.includes(kn); })) continue;
+      if (liverNorms.has(normName(e.name))) continue;
+      add(e.name, 'table', f);
+    }
+  }
+  unitCache = { key, map };
+  return map;
+}
+
+function unitNames() {
+  try { return new Set(collectUnits().keys()); } catch { return new Set(); }
 }
 
 /** 이 파일이 속한 유닛들 */
-function unitsOf(f, units = null) {
-  const set = units || unitNames();
-  if (!set.size) return [];
-  const p = parsedCache.get(f.id) || {};
-  const u = [p.albumArtist || '', p.album || ''].join(' / ').split(/\s*[/,·]\s*/).map((x) => x.trim()).filter(Boolean);
-  const hay = normName([p.albumArtist, p.album, p.artist].join(' '));
-  const picked = u.map(unitCanonical).filter((name) => name && set.has(name));
-  for (const e of UNIT_MEMBERS) {
-    if (!set.has(e.name) || picked.includes(e.name)) continue;
-    if (e.keys.some((k) => { const kn = normName(k); return kn && hay.includes(kn); })) picked.push(e.name);
-  }
-  for (const name of unitsFromPath(f)) if (set.has(name) && !picked.includes(name)) picked.push(name);
-  return picked;
+function unitsOf(f) {
+  const out = [];
+  for (const [name, info] of collectUnits()) if (info.ids.has(f.id)) out.push(name);
+  return out;
 }
 
 function liverKey(name) {
@@ -3552,6 +3516,12 @@ function openSettings() {
               <p class="hint">기본은 꺼짐 — 태깅 전 원본 사본이 목록에서 빠져 중복이 줄어요.</p>
             </div>
             <div class="field">
+              <label>유닛 진단</label>
+              <button class="mini" data-act="unit-diag">인식된 유닛 보기</button>
+              <div id="unitDiagList" class="set-hint" style="margin-top:8px"></div>
+              <p class="hint">폴더명 → 그룹 아티스트 태그 → 표 순서로 유닛을 알아봐요. 새 유닛도 폴더만 제대로 있으면 자동으로 잡혀요.</p>
+            </div>
+            <div class="field">
               <label>연결 해제</label>
               <button class="btn-secondary danger-row" data-act="disconnect">이 기기에서 연결 끊기</button>
               <p class="hint">연결만 끊어요. 드라이브의 파일과 메모는 지워지지 않아요.</p>
@@ -3642,6 +3612,16 @@ function openSettings() {
           renderList();
         })
         .catch((e) => toast(`지우지 못했어요: ${e?.message || e}`, { err: true }));
+    }
+    if (act === 'unit-diag') {
+      const el = $('#unitDiagList');
+      if (!el) return;
+      const map = collectUnits();
+      const label = { folder: '폴더명', tpe2: '그룹 태그', table: '표' };
+      el.innerHTML = map.size
+        ? [...map.entries()].sort((a, b) => b[1].ids.size - a[1].ids.size)
+          .map(([name, info]) => `<div style="display:flex;gap:6px"><b style="flex:1 1 auto">${esc(name)}</b><span>${label[info.basis] || info.basis} · ${info.ids.size}개</span></div>`).join('')
+        : '인식된 유닛이 없어요.';
     }
     if (act === 'index-run') { closeSheet(); startIndexing(); }
   });
@@ -6116,6 +6096,13 @@ async function boot() {
   window.__appReady = true;
   // 진단용 읽기 전용 — 보이스 드라마 파일의 태그·유닛 판정을 표로 뽑는다
   window.__nijiDiag = {
+    probe(names) {
+      const liverNorms = new Set(liverFolderNames().flatMap(liverAliases));
+      return names.map((n) => ({ folder: n, units: unitsFromPath({ id: 'x_' + n, path: ['ボイスドラマ(보이스 드라마)', n] }, liverNorms) }));
+    },
+    units() {
+      return [...collectUnits().entries()].map(([name, info]) => ({ name, basis: info.basis, files: info.ids.size }));
+    },
     async tags() {
       const rows = [];
       const files = state.files.filter((f) => /ボイスドラマ|보이스 드라마/.test((f.path || []).join(' ')));
