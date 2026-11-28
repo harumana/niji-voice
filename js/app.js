@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 170;
+const APP_BUILD = 171;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -4455,7 +4455,7 @@ function openLyricsSheet(file) {
   const transcript = shared.data.transcripts?.[file.id];
   const body = openSheet('자막', `
     <div class="note" style="margin-bottom:8px">${esc(displayName(file.name))}</div>
-    ${lyrics.length ? `<div class="lyrics" id="sheetLyrics">${lyrics.map((l, i) => `
+    ${lyrics.length ? `<div class="lyrics" id="sheetLyrics" style="--lrc-scale:${Number(personal.lyricScale) || 1}">${lyrics.map((l, i) => `
       <button class="lrc-line" data-act="seek" data-t="${l.time}" data-i="${i}">
         <span class="orig">${esc(l.orig)}</span>${l.trans ? `<span class="trans">${esc(l.trans)}</span>` : ''}
       </button>`).join('')}</div>`
@@ -5267,8 +5267,8 @@ function openNowPlaying() {
     }
     if (act === 'np-font-up' || act === 'np-font-down') {
       const cur = Number(personal.lyricScale) || 1;
-      const step = act === 'np-font-up' ? 0.15 : -0.15;
-      const next = Math.round(Math.max(0.85, Math.min(2, cur + step)) * 100) / 100;
+      const step = act === 'np-font-up' ? 0.1 : -0.1;
+      const next = Math.round(Math.max(0.6, Math.min(2, cur + step)) * 100) / 100;
       personal.lyricScale = next;
       saveJSON(PERSONAL_KEY, personal);
       const host = $('#sheetLyrics');
