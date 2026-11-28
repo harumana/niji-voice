@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 171;
+const APP_BUILD = 172;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -3571,6 +3571,7 @@ function saveSession(force = false) {
     time: player.audio?.currentTime || 0,
     playing: !!player.isPlaying,
     shuffle: !!player.shuffle,
+    repeat: player.repeat || 'off',
     rate: player.rate || 1,
     queue: (player.queue.length ? player.queue : [player.current]).map(sessionFileOf),
   });
@@ -5122,6 +5123,7 @@ function openNowPlaying() {
         <button type="button" class="np-play" id="npPlay" data-act="np-play" aria-label="재생/일시정지"><svg><use href="${player.isPlaying ? '#i-pause' : '#i-play'}"/></svg></button>
         <button type="button" class="np-skip" data-act="np-fwd10" aria-label="10초 앞으로"><svg><use href="#i-fwd10"/></svg></button>
         <button type="button" data-act="np-next" aria-label="다음 보이스"><svg><use href="#i-next"/></svg></button>
+        <button type="button" class="np-rep ${player.repeat && player.repeat !== 'off' ? 'is-on' : ''}" id="npRepeat" data-act="np-repeat" aria-label="반복"><svg><use href="#i-repeat"/></svg>${player.repeat === 'one' ? '<span class="np-rep-one" aria-hidden="true">1</span>' : ''}</button>
       </div>
       <div class="np-pills">
         <button type="button" class="np-pill ${noteCountOf(file) ? 'is-on' : ''}" id="npNotes" data-act="np-notes" aria-label="이 보이스의 메모 보기"><svg><use href="#i-memo"/></svg><span class="np-note-label">메모${noteCountOf(file) ? ` ${noteCountOf(file)}` : ''}</span></button>
@@ -5248,6 +5250,23 @@ function openNowPlaying() {
       return;
     }
     if (act === 'np-shuffle') { player.setShuffle(!player.shuffle); toast(player.shuffle ? '셔플 켜짐' : '셔플 꺼짐'); return; }
+    if (act === 'np-repeat') {
+      const mode = player.cycleRepeat();
+      toast(mode === 'all' ? '전체 반복' : mode === 'one' ? '한 곡 반복' : '반복 꺼짐');
+      const rb = $('#npRepeat');
+      if (rb) {
+        rb.classList.toggle('is-on', mode !== 'off');
+        const oldOne = rb.querySelector('.np-rep-one');
+        if (mode === 'one' && !oldOne) {
+          const sp = document.createElement('span');
+          sp.className = 'np-rep-one';
+          sp.setAttribute('aria-hidden', 'true');
+          sp.textContent = '1';
+          rb.appendChild(sp);
+        } else if (mode !== 'one' && oldOne) oldOne.remove();
+      }
+      return;
+    }
     if (act === 'np-ab') { cycleABWithToast(); return; }
     if (act === 'np-sleep') {
       const row = $('#npSleepOpt');
@@ -6767,6 +6786,7 @@ function restoreLast() {
     const idx = Math.min(Math.max(0, Number(sess.index) || 0), files.length - 1);
     player.setQueue(files, idx);
     player.shuffle = !!sess.shuffle;
+    player.setRepeat(sess.repeat || 'off');
     player.rate = sess.rate || 1;
     personal.lastFileId = files[idx].id;
     saveJSON(PERSONAL_KEY, personal);

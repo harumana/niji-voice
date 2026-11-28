@@ -17,6 +17,7 @@ export class Player {
     this.current = null;
     this.isPlaying = false;
     this.shuffle = false;
+    this.repeat = 'off'; // off | all | one
     this.ab = { a: null, b: null };
     this.sleep = { mode: null, endsAt: null };
     this.loading = false;
@@ -49,6 +50,7 @@ export class Player {
       ab: { ...this.ab },
       sleep: { ...this.sleep },
       shuffle: this.shuffle,
+      repeat: this.repeat,
       rate: this.rate,
       queueLength: this.queue.length,
     });
@@ -192,7 +194,7 @@ export class Player {
     } else {
       idx = this.index + 1;
       if (idx >= this.queue.length) {
-        if (auto) return false;
+        if (auto && this.repeat !== 'all') return false;
         idx = 0;
       }
     }
@@ -211,6 +213,12 @@ export class Player {
   }
 
   _ended() {
+    if (this.repeat === 'one') {
+      this.seek(0);
+      const pr = this.audio.play();
+      if (pr?.catch) pr.catch(() => {});
+      return;
+    }
     if (this.sleep.mode === 'track') {
       this.clearSleep();
       this.isPlaying = false;
@@ -279,6 +287,18 @@ export class Player {
 
   setShuffle(on) {
     this.shuffle = !!on;
+    this.emit();
+  }
+
+  /** off → all → one → off */
+  cycleRepeat() {
+    this.repeat = this.repeat === 'off' ? 'all' : this.repeat === 'all' ? 'one' : 'off';
+    this.emit();
+    return this.repeat;
+  }
+
+  setRepeat(mode) {
+    this.repeat = ['off', 'all', 'one'].includes(mode) ? mode : 'off';
     this.emit();
   }
 
