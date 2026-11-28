@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 143;
+const APP_BUILD = 144;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -1437,6 +1437,8 @@ function renderAll() {
   renderControlbar();
   const fileViews = ['all', 'fav', 'folders'];
   $('.controlbar').hidden = !fileViews.includes(state.view);
+  const area0 = $('#listArea');
+  if (area0) area0.innerHTML = '';   // 그리다 실패해도 예전 화면을 남기지 않는다
   try {
     renderList();
   } catch (e) {
