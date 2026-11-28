@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 162;
+const APP_BUILD = 163;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -2505,10 +2505,17 @@ function seriesSortMode() {
   return ['name', 'count', 'recent'].includes(personal.seriesSort) ? personal.seriesSort : 'recent';
 }
 
-function groupLatest(group) {
+function latestTimeOf(files) {
   let best = '';
-  for (const f of group.files) if ((f.modifiedTime || '') > best) best = f.modifiedTime || '';
+  for (const f of files) {
+    const t = f.createdTime || f.modifiedTime || '';
+    if (t > best) best = t;
+  }
   return best;
+}
+
+function groupLatest(group) {
+  return latestTimeOf(group.files);
 }
 
 function collectionGroups(liver) {
@@ -2686,6 +2693,9 @@ function renderThemeIndex() {
   const mode = seriesSortMode();
   const themes = themeIndex().slice().sort((a, b) => {
     if (mode === 'name') return a[0].localeCompare(b[0], 'ko', { numeric: true });
+    if (mode === 'recent') return latestTimeOf(b[1]).localeCompare(latestTimeOf(a[1]))
+      || b[1].length - a[1].length
+      || a[0].localeCompare(b[0], 'ko', { numeric: true });
     return 0;   // 보이스 많은 순: themeIndex가 이미 그 순서
   });
   $('#axisSlot').innerHTML = axisBar();
