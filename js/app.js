@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 155;
+const APP_BUILD = 156;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -1979,9 +1979,12 @@ const LIVER_DEBUT = {
 
 /** 이름에서 데뷔일을 찾는다 — 모르는 이름은 뒤로 */
 function debutOf(name) {
-  const key = liverKey(String(name || ''));
+  const key = liverKey(String(name || '')).normalize('NFC');
   if (LIVER_DEBUT[key]) return LIVER_DEBUT[key];
-  const hit = Object.keys(LIVER_DEBUT).find((k) => key.includes(k) || k.includes(key));
+  const hit = Object.keys(LIVER_DEBUT).find((k) => {
+    const kk = k.normalize('NFC');
+    return key.includes(kk) || kk.includes(key);
+  });
   return hit ? LIVER_DEBUT[hit] : '';
 }
 
@@ -2402,7 +2405,9 @@ function unitsOf(f) {
 }
 
 function liverKey(name) {
-  return String(name || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+  // 폴더명이 자모 분리(NFD)로 저장된 경우가 있어 붙여 준다 — 'ば'가 'は'+'゙'로 들어오면 이름 매칭이 빗나간다
+  const norm = String(name || '').normalize('NFC');
+  return norm.replace(/\s*\([^)]*\)\s*$/, '').normalize('NFC').trim();
 }
 
 function hashHue(name) {
