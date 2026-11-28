@@ -3968,24 +3968,7 @@ function noteTimelineHTML(file) {
   return notes.map((n) => nsNoteHTML(n, { file })).join('');
 }
 
-function noteAllHTML() {
-  const rows = combinedAllNotes().map((n) => ({ ...n, file: fileById(n.fileId) })).filter((n) => n.file || n.fileId);
-  if (!rows.length) return '<div class="ns-empty">아직 메모가 없어요.<br>재생 중 원하는 지점에서 남기면 여기에 모여요.</div>';
-  return `<div class="ns-count">${rows.length}개 · 최근에 쓴 순</div>` +
-    rows.slice(0, 400).map((n) => nsNoteHTML(n, { file: n.file, withFile: true })).join('');
-}
-
-function noteSegmentHTML(file, tab) {
-  const mineCount = combinedNotesOf(file.id).length;
-  const allCount = combinedAllNotes().length;
-  return `
-    <div class="np-seg ns-seg" id="noteSeg">
-      <button type="button" data-note-tab="timeline" class="${tab === 'timeline' ? 'is-on' : ''}">타임라인<span class="ns-num">${mineCount}</span></button>
-      <button type="button" data-note-tab="all" class="${tab === 'all' ? 'is-on' : ''}">모아보기<span class="ns-num">${allCount}</span></button>
-    </div>`;
-}
-
-/** 재생 화면의 `메모` 칩 → 유튜브 댓글창 같은 시트 (타임라인 / 모아보기) */
+/** 지금 재생 중인 이 보이스의 메모만 모아 보는 시트 */
 function noteCountOf(file) {
   return file ? combinedNotesOf(file.id).length : 0;
 }
@@ -3994,11 +3977,11 @@ function updateNotePill() {
   const el = $('#npNotes');
   if (!el || !player?.current) return;
   const n = noteCountOf(player.current);
-  let num = el.querySelector('.np-pill-n');
+  let num = el.querySelector('.np-note-n');
   if (!n) { if (num) num.remove(); return; }
   if (!num) {
     num = document.createElement('span');
-    num.className = 'np-pill-n';
+    num.className = 'np-note-n';
     el.appendChild(num);
   }
   num.textContent = String(n);
@@ -4007,15 +3990,12 @@ function updateNotePill() {
 function openNoteSheet(file) {
   ui.sheet = 'npnotes';
   ui.sheetFile = file.id;
-  if (ui.noteTab !== 'all') ui.noteTab = 'timeline';
   ensureMemoPin(file);
   const body = openSheet('메모', `
     <div class="ns">
-      <div class="ns-head">
-        ${noteSegmentHTML(file, ui.noteTab)}
-        <div id="noteCompose" class="ns-compose-wrap" ${ui.noteTab === 'all' ? 'hidden' : ''}>${lyricMemoBarHTML(memoPinFor(file))}</div>
-      </div>
-      <div id="noteList">${ui.noteTab === 'all' ? noteAllHTML() : noteTimelineHTML(file)}</div>
+      <div class="ns-head">${lyricMemoBarHTML(memoPinFor(file))}</div>
+      <div class="ns-title">이 보이스의 메모 <b>${noteCountOf(file)}</b>개 · 시간 순</div>
+      <div id="noteList">${noteTimelineHTML(file)}</div>
     </div>
   `, { tall: true });
   bindNoteSheet(body, file);
@@ -4024,21 +4004,16 @@ function openNoteSheet(file) {
 function bindNoteSheet(body, file) {
   const rerender = (keepText = true) => {
     const text = keepText ? ($('#npMemoInput')?.value || '') : '';
-    const seg = body.querySelector('#noteSeg');
-    if (seg) seg.outerHTML = noteSegmentHTML(file, ui.noteTab);
     const comp = body.querySelector('#noteCompose');
     if (comp) {
-      comp.hidden = ui.noteTab !== 'timeline';
-      if (ui.noteTab === 'timeline') {
-        comp.innerHTML = lyricMemoBarHTML(memoPinFor(file));
-        const inp = $('#npMemoInput');
-        if (inp && text) inp.value = text;
-      } else {
-        comp.innerHTML = '';
-      }
+      comp.innerHTML = lyricMemoBarHTML(memoPinFor(file));
+      const inp = $('#npMemoInput');
+      if (inp && text) inp.value = text;
     }
+    const title = body.querySelector('.ns-title');
+    if (title) title.innerHTML = `이 보이스의 메모 <b>${noteCountOf(file)}</b>개 · 시간 순`;
     const list = body.querySelector('#noteList');
-    if (list) list.innerHTML = ui.noteTab === 'all' ? noteAllHTML() : noteTimelineHTML(file);
+    if (list) list.innerHTML = noteTimelineHTML(file);
   };
 
   const pinOnType = (e) => {
@@ -4058,12 +4033,6 @@ function bindNoteSheet(body, file) {
   });
 
   body.addEventListener('click', async (e) => {
-    const tabBtn = e.target.closest('[data-note-tab]');
-    if (tabBtn) {
-      ui.noteTab = tabBtn.dataset.noteTab === 'all' ? 'all' : 'timeline';
-      rerender();
-      return;
-    }
     const b = e.target.closest('[data-act]');
     if (!b) return;
     const act = b.dataset.act;
@@ -4190,7 +4159,7 @@ function renderMemoPanel(file, { focus = false, keepText = true } = {}) {
   const list = $('#noteList');
   if (ui.sheet === 'npnotes' && list) {
     const prev = keepText ? ($('#npMemoInput')?.value || '') : '';
-    list.innerHTML = ui.noteTab === 'all' ? noteAllHTML() : noteTimelineHTML(file);
+    list.innerHTML = noteTimelineHTML(file);
     const inp = $('#npMemoInput');
     if (inp && prev) inp.value = prev;
     if (focus) focusMemoInput();
@@ -4400,11 +4369,16 @@ function bindNowDismiss(npEl, body) {
 function npPanelHTML(file) {
   const p = currentParsed(file);
   const pin = memoPinFor(file);
+  const scale = Number(personal.lyricScale) || 1;
   return `
     <div class="np-panel-head">
+      <div class="np-font">
+        <button type="button" data-act="np-font-down" aria-label="자막 글자 작게">가−</button>
+        <button type="button" data-act="np-font-up" aria-label="자막 글자 크게">가+</button>
+      </div>
       <button type="button" data-act="np-edit-lyrics">자막 편집</button>
     </div>
-    ${p.lyrics?.length ? `<div class="lyrics" id="sheetLyrics">${p.lyrics.map((l, i) => `
+    ${p.lyrics?.length ? `<div class="lyrics" id="sheetLyrics" style="--lrc-scale:${scale}">${p.lyrics.map((l, i) => `
       <button class="lrc-line" data-act="np-seek" data-t="${l.time}" data-i="${i}">
         <span class="orig">${esc(l.orig)}</span>${l.trans ? `<span class="trans">${esc(l.trans)}</span>` : ''}
       </button>`).join('')}</div>`
@@ -4484,6 +4458,7 @@ function openNowPlaying() {
         <button type="button" class="np-play" id="npPlay" data-act="np-play" aria-label="재생/일시정지"><svg><use href="${player.isPlaying ? '#i-pause' : '#i-play'}"/></svg></button>
         <button type="button" class="np-skip" data-act="np-fwd10" aria-label="10초 앞으로"><svg><use href="#i-fwd10"/></svg><span class="np-skip-n" aria-hidden="true">10</span></button>
         <button type="button" data-act="np-next" aria-label="다음 보이스"><svg><use href="#i-next"/></svg></button>
+        <button type="button" class="np-note-btn" id="npNotes" data-act="np-notes" aria-label="이 보이스의 메모 보기"><svg><use href="#i-memo"/></svg>${noteCountOf(file) ? `<span class="np-note-n">${noteCountOf(file)}</span>` : ''}</button>
       </div>
       <div class="np-pills">
         <button type="button" class="np-pill ${player.shuffle ? 'is-on' : ''}" id="npShuffle" data-act="np-shuffle"><svg><use href="#i-shuffle"/></svg>셔플</button>
@@ -4491,7 +4466,6 @@ function openNowPlaying() {
         <button type="button" class="np-pill" id="npRate" data-act="np-rate">${rateLabel(player.rate)}</button>
         <button type="button" class="np-pill ${player.sleep.mode ? 'is-on' : ''}" id="npSleep" data-act="np-sleep"><svg><use href="#i-moon"/></svg>취침</button>
         <button type="button" class="np-pill" data-act="np-queue"><svg><use href="#i-list"/></svg>재생목록</button>
-        <button type="button" class="np-pill" id="npNotes" data-act="np-notes"><svg><use href="#i-memo"/></svg>메모${noteCountOf(file) ? `<span class="np-pill-n">${noteCountOf(file)}</span>` : ''}</button>
         <button type="button" class="np-pill" data-act="np-more"><svg><use href="#i-more"/></svg>더보기</button>
       </div>
       <div class="np-optrow" id="npSleepOpt" hidden>
@@ -4626,6 +4600,17 @@ function openNowPlaying() {
       else { player.setSleep(Number(v)); toast(`${v}분 뒤 정지해요`); }
       const row = $('#npSleepOpt');
       if (row) row.hidden = true;
+      return;
+    }
+    if (act === 'np-font-up' || act === 'np-font-down') {
+      const cur = Number(personal.lyricScale) || 1;
+      const step = act === 'np-font-up' ? 0.15 : -0.15;
+      const next = Math.round(Math.max(0.85, Math.min(2, cur + step)) * 100) / 100;
+      personal.lyricScale = next;
+      saveJSON(PERSONAL_KEY, personal);
+      const host = $('#sheetLyrics');
+      if (host) host.style.setProperty('--lrc-scale', String(next));
+      toast(`자막 크기 ${Math.round(next * 100)}%`);
       return;
     }
     if (act === 'np-queue') { openQueue(); return; }

@@ -856,7 +856,7 @@ body.selmode .btn-playall { opacity: 0; pointer-events: none; }
   display: block;
   font-family: "Noto Sans JP", "Pretendard Variable", Pretendard, -apple-system,
     "Hiragino Sans", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
-  font-size: 18px; font-weight: 600; line-height: 1.45;
+  font-size: calc(18px * var(--lrc-scale, 1)); font-weight: 600; line-height: 1.45;
   letter-spacing: -.005em;
   color: #6b7280;
 }
@@ -864,7 +864,7 @@ body.selmode .btn-playall { opacity: 0; pointer-events: none; }
   display: block;
   font-family: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont,
     "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
-  font-size: 14.5px; font-weight: 400; line-height: 1.45; letter-spacing: -.01em;
+  font-size: calc(14.5px * var(--lrc-scale, 1)); font-weight: 400; line-height: 1.45; letter-spacing: -.01em;
   color: #9ca3af; margin-top: 2px;
 }
 .lrc-line.is-on { background: var(--surface-2); }
@@ -1416,7 +1416,7 @@ button.badge.np-tag::before { content: "#"; opacity: .55; margin-right: 1px; }
   padding: 0 2px;
 }
 
-.np-ctrl { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; width: 100%; margin-top: 4px; }
+.np-ctrl { flex: 0 0 auto; position: relative; display: flex; align-items: center; justify-content: space-between; width: 100%; margin-top: 4px; padding: 0 44px; }
 .np-ctrl button {
   display: grid; place-items: center;
   width: 46px; height: 46px; border-radius: 50%;
@@ -1437,17 +1437,35 @@ button.badge.np-tag::before { content: "#"; opacity: .55; margin-right: 1px; }
 }
 .np-ctrl .np-play { width: 60px; height: 60px; background: var(--text); color: #fff; }
 .np-ctrl .np-play svg { width: 24px; height: 24px; }
+/* 이 보이스의 메모 보기 — 재생 컨트롤 줄 오른쪽 끝의 아이콘 하나 */
+.np-ctrl button.np-note-btn {
+  position: absolute; right: 0; top: 50%;
+  transform: translateY(-50%);
+  width: 42px; height: 42px;
+  color: var(--text);
+}
+.np-ctrl button.np-note-btn svg { width: 20px; height: 20px; }
+.np-ctrl button.np-note-btn:active { background: var(--surface-2); }
+.np-note-n {
+  position: absolute; top: 2px; right: 0;
+  min-width: 15px; height: 15px; padding: 0 4px;
+  border-radius: 999px;
+  background: var(--text); color: #fff;
+  font-size: 9px; font-weight: 700;
+  display: grid; place-items: center;
+  font-variant-numeric: tabular-nums;
+}
 .np-ctrl button.is-on { color: var(--accent); }
 .np-ctrl .np-ab span { font-size: 11.5px; font-weight: 800; letter-spacing: .02em; }
 .np-ctrl .np-ab.is-set { color: var(--accent); }
 
 .np-pills {
   flex: 0 0 auto;
-  display: flex; flex-wrap: wrap; gap: 6px; row-gap: 6px;
+  display: flex; flex-wrap: wrap; gap: 5px; row-gap: 6px;
   justify-content: center; align-items: center;
   width: 100%;
-  margin-top: 6px;
-  padding: 2px 2px;
+  margin-top: 8px;
+  padding: 0 1px;
 }
 .np-pill-n {
   display: inline-grid; place-items: center;
@@ -1459,14 +1477,14 @@ button.badge.np-tag::before { content: "#"; opacity: .55; margin-right: 1px; }
 .np-pill {
   flex: 0 0 auto;
   display: inline-flex; align-items: center; gap: 4px;
-  height: 29px; padding: 0 9px;
+  height: 28px; padding: 0 8px;
   border-radius: 999px;
   background: var(--surface-2); color: var(--muted);
-  font-size: 10.5px; font-weight: 650;
+  font-size: 10px; font-weight: 650;
   letter-spacing: -.01em;
   white-space: nowrap;
 }
-.np-pill svg { width: 12px; height: 12px; }
+.np-pill svg { width: 11px; height: 11px; }
 .np-pill.is-on { background: var(--accent-soft); color: var(--accent); }
 .np-optrow { flex: 0 0 auto; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 8px; }
 .np-optrow .chip { height: 30px; font-size: 12px; }
@@ -1506,6 +1524,15 @@ button.badge.np-tag::before { content: "#"; opacity: .55; margin-right: 1px; }
   letter-spacing: .02em;
 }
 .np-panel-head button { font-size: 11.5px; font-weight: 600; color: var(--accent); }
+.np-font { display: flex; align-items: center; gap: 2px; margin-right: auto; }
+.np-font button {
+  min-width: 30px; height: 26px; padding: 0 7px;
+  border-radius: 8px;
+  background: var(--surface-2); color: var(--text-2);
+  font-size: 11px; font-weight: 700;
+  letter-spacing: -.02em;
+}
+.np-font button:active { background: var(--fill); }
 .np-memo-compose { flex: 0 0 auto; display: flex; gap: 6px; align-items: center; padding: 10px 0 4px; }
 .np-memo-compose .stamp {
   flex: 0 0 auto;
@@ -1879,3 +1906,8 @@ input, textarea, select { font-size: 16px !important; }
   will-change: transform, height;
 }
 body.sheet-drag .scrollmark { opacity: 0 !important; }
+
+/* 메모 시트 제목 줄 */
+.ns-title { padding: 2px 2px 8px; font-size: 11px; color: var(--faint); }
+.ns-title b { color: var(--text-2); font-weight: 700; }
+.ns-head .np-lyricbar { border-top: 0; padding: 0 0 4px; margin-top: 0; }
