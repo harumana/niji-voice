@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 130;
+const APP_BUILD = 131;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -2030,13 +2030,33 @@ function liverFolderNames() {
  * 실제 공식 유닛 멤버만 적고, 이 드라이브에 폴더가 있는 라이버만 붙는다.
  */
 const UNIT_MEMBERS = [
-  { keys: ['oriens', 'オリエンス', '오리엔스', 'heroes of the east', 'ヒーローズオブジイースト'],
+  { name: 'Oriens', keys: ['oriens', 'オリエンス', '오리엔스'],
     members: ['佐伯イッテツ', '赤城ウェン', '宇佐美リト', '緋八マナ'] },
-  { keys: ['mechatu-a', 'メカツアー', 'メカツア', '메카츠아'],
+  { name: 'Heroes of the East', keys: ['heroes of the east', 'ヒーローズオブジイースト'],
+    members: ['佐伯イッテツ', '赤城ウェン', '宇佐美リト', '緋八マナ'] },
+  { name: 'MECHATU-A', keys: ['mechatu-a', 'メカツアー', 'メカツア', '메카츠아'],
     members: ['佐伯イッテツ', '赤城ウェン', '宇佐美リト', '緋八マナ', '星導ショウ', '小柳ロウ', '伊波ライ', '叢雲カゲツ'] },
-  { keys: ['アニキとコブン', 'アニコブ', 'aniki to kobun'],
+  { name: 'アニキとコブン', keys: ['アニキとコブン', 'アニコブ', 'aniki to kobun'],
     members: ['不破湊', '甲斐田晴'] },
+  { name: 'Speciale', keys: ['speciale', 'スペシャル', '스페시알레'],
+    members: ['七瀬すず菜', '早乙女ベリー', '雲母たまこ', '酒寄颯馬', '渚トラウト'] },
 ];
+
+/** 폴더 이름에 유닛 이름이 들어 있으면 태그를 아직 안 읽어도 유닛으로 알아본다 */
+function unitsFromPath(f) {
+  const segs = (Array.isArray(f?.path) ? f.path : []).slice(1);
+  if (!segs.length) return [];
+  const out = [];
+  for (const seg of segs) {
+    const n = normName(String(seg || '').replace(/^\d{1,2}[_\s\-]+/, ''));
+    if (!n) continue;
+    for (const entry of UNIT_MEMBERS) {
+      if (out.includes(entry.name)) continue;
+      if (entry.keys.some((k) => { const kn = normName(k); return kn && n.includes(kn); })) out.push(entry.name);
+    }
+  }
+  return out;
+}
 
 /** 이 파일 내용(hay)이 가리키는 유닛의 멤버 라이버들 — 드라이브에 폴더가 있는 이름만 */
 function unitMemberLivers(hay, liverNames = null) {
@@ -2061,7 +2081,7 @@ function liversOf(f) {
   if (isLiverName(liverKey(own))) return [own];
   if (f._liverTried) return f._livers || [];
   const p = parsedCache.get(f.id) || {};
-  if (!p.artist && !p.album && !p.albumArtist) return [];
+  // 태그를 아직 못 읽어도 폴더 이름만으로 참여 라이버를 찾아본다 (드라마 폴더가 모아보기에 비지 않게)
   const names = liverFolderNames();
   const hay = normName([p.artist, p.albumArtist, p.album, displayName(f.name), (f.path || []).slice(1).join(' ')].join(' '));
   const hits = names.filter((name) => liverAliases(name).some((a) => a && hay.includes(a)));
@@ -2105,6 +2125,10 @@ function unitNames() {
         const group = isGroupVoiceFile(f, p) || !!f.notLiver;             // 단체 보이스 또는 단체 분류 폴더
         found.set(name, group || !!found.get(name));
       }
+      // 태그를 아직 안 읽었어도 폴더 이름으로 유닛을 채운다 (캐시가 비어도 유닛 탭이 비지 않게)
+      if (isGroupVoiceFile(f, p) || !!f.notLiver) {
+        for (const name of unitsFromPath(f)) if (!found.get(name)) found.set(name, true);
+      }
     }
     return new Set([...found].filter(([, group]) => group).map(([name]) => name));
   } catch (e) { return new Set(); }
@@ -2115,7 +2139,9 @@ function unitsOf(f, units = null) {
   const set = units || unitNames();
   if (!set.size) return [];
   const u = ((parsedCache.get(f.id) || {}).albumArtist || '').split(/\s*[/,·]\s*/).map((x) => x.trim()).filter(Boolean);
-  return u.filter((name) => set.has(name));
+  const picked = u.filter((name) => set.has(name));
+  for (const name of unitsFromPath(f)) if (set.has(name) && !picked.includes(name)) picked.push(name);
+  return picked;
 }
 
 function liverKey(name) {
