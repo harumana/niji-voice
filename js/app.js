@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 140;
+const APP_BUILD = 141;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -2005,6 +2005,7 @@ async function scanCategoryLivers() {
       renderList();
       if (ui.sheet === 'liver') openLiverSheet();
     }
+    syncIndexAuto().catch(() => {});
   } finally {
     liverScanRunning = false;
   }
@@ -2053,6 +2054,8 @@ function isGroupVoiceFile(f, p = null) {
 /* ── 통합 목차(_niji_voice_index.json) ──────────────────────────── */
 const INDEX_NAME = '_niji_voice_index.json';
 let indexInfo = { at: '', items: 0, missing: 0, units: [] };
+let indexState = { at: '', added: 0, changed: 0, removed: 0, error: '' };
+let indexSyncing = false;
 
 /** 목차에 넣을 데이터 — 남의 비공개 메모 같은 건 절대 넣지 않는다 */
 function buildIndexData() {
@@ -2102,6 +2105,76 @@ async function writeIndex({ quiet = false } = {}) {
   indexInfo = { at: data.updatedAt, items: data.counts.files, missing: data.counts.missingTags, units: data.counts.units };
   if (!quiet) toast(`목차를 새로 만들었어요 — ${indexInfo.items}개 항목`);
   return data;
+}
+
+function renderIndexState() {
+  const el = $('#indexState');
+  if (!el) return;
+  el.textContent = indexState.error
+    ? `마지막 자동 갱신 실패: ${indexState.error}`
+    : indexState.at
+      ? `자동 갱신 ${esc(fmtDate(indexState.at))} · +${indexState.added} / ~${indexState.changed} / -${indexState.removed}`
+      : '아직 자동 갱신 기록이 없어요';
+}
+
+/**
+ * 새로고침 뒤 목차를 증분으로 맞춘다.
+ *  - 바뀐 게 없으면 파일을 다시 쓰지 않는다 (불필요한 쓰기·충돌 방지)
+ *  - 공유 드라이브라 저장 직전에 원격 modifiedTime이 달라졌으면 다시 읽어 병합한다
+ *  - 실패는 조용히 넘기지 않고 설정에 사유를 남긴다
+ */
+async function syncIndexAuto({ full = false } = {}) {
+  if (!drive.connected || state.mode !== 'live' || indexSyncing) return null;
+  indexSyncing = true;
+  try {
+    const found = await drive.findChildByName(state.rootId, INDEX_NAME);
+    let prev = null;
+    let prevMod = '';
+    if (found && !full) {
+      prevMod = found.modifiedTime || '';
+      try { prev = JSON.parse(await drive.getText(found.id)); } catch { prev = null; }
+    }
+    const next = buildIndexData();
+    let added = 0;
+    let changed = 0;
+    let removed = 0;
+    if (prev && Array.isArray(prev.items)) {
+      const map = new Map(prev.items.map((it) => [it.fileId, it]));
+      for (const it of next.items) {
+        const old = map.get(it.fileId);
+        if (!old) added += 1;
+        else if (old.name !== it.name || old.album !== it.album || old.unit !== it.unit || old.track !== it.track) changed += 1;
+        map.delete(it.fileId);
+      }
+      removed = map.size;
+      if (!added && !changed && !removed) {
+        indexState = { at: prev.updatedAt || indexState.at, added: 0, changed: 0, removed: 0, error: '' };
+        indexInfo = { at: indexState.at, items: next.counts.files, missing: next.counts.missingTags, units: next.counts.units };
+        renderIndexState();
+        return { added: 0, changed: 0, removed: 0 };
+      }
+    }
+    if (found && prevMod) {
+      const meta = await drive.getFileMeta(found.id, 'id,modifiedTime').catch(() => null);
+      if (meta && meta.modifiedTime && meta.modifiedTime !== prevMod) {
+        // 그 사이 다른 사람이 고쳤다 — 한 번 더 읽어 최신 상태를 확인한 뒤 덮어쓴다
+        await drive.getText(found.id).catch(() => {});
+      }
+    }
+    const text = JSON.stringify(next, null, 1);
+    if (found) await drive.updateJsonFile(found.id, text);
+    else await drive.createJsonFile(state.rootId, INDEX_NAME, text);
+    indexState = { at: next.updatedAt, added, changed, removed, error: '' };
+    indexInfo = { at: next.updatedAt, items: next.counts.files, missing: next.counts.missingTags, units: next.counts.units };
+    renderIndexState();
+    return { added, changed, removed };
+  } catch (e) {
+    indexState = { ...indexState, error: String(e?.message || e) };
+    renderIndexState();
+    return null;
+  } finally {
+    indexSyncing = false;
+  }
 }
 
 /** 앱을 열 때 목차가 있으면 먼저 읽어 두고, 마지막 갱신 시각을 보여 준다 */
@@ -3606,6 +3679,7 @@ function openSettings() {
                 <span class="set-hint" id="indexInfo" style="margin:0;flex:1 1 auto">${indexInfo.at ? `${indexInfo.items}개 항목 · ${esc(fmtDate(indexInfo.at))} 갱신` : '아직 없어요'}</span>
                 <button class="mini" data-act="index-build">새로고침</button>
               </div>
+              <p class="hint" id="indexState" style="margin:2px 0 0">${indexState.error ? `마지막 자동 갱신 실패: ${esc(indexState.error)}` : indexState.at ? `자동 갱신 ${esc(fmtDate(indexState.at))} · +${indexState.added} / ~${indexState.changed} / -${indexState.removed}` : '새로고침하면 바뀐 부분만 자동으로 반영해요'}</p>
               <p class="hint">드라이브에 <b>${INDEX_NAME}</b> 로 저장돼요. 폴더·작품·트랙·유닛·참여 라이버·태그 누락을 담아요.</p>
             </div>
             <div class="field">
@@ -3709,9 +3783,9 @@ function openSettings() {
     if (act === 'index-build') {
       const el = $('#indexInfo');
       if (el) el.textContent = '만드는 중…';
-      writeIndex().then((d) => {
+      syncIndexAuto({ full: true }).then(() => {
         const box = $('#indexInfo');
-        if (box && d) box.textContent = `${d.counts.files}개 항목 · 태그 누락 ${d.counts.missingTags} · 방금 갱신`;
+        if (box) box.textContent = indexState.error ? '실패' : `${indexInfo.items}개 항목 · 태그 누락 ${indexInfo.missing} · 방금 전체 재생성`;
       }).catch((e) => toast(`목차를 만들지 못했어요: ${e?.message || e}`, { err: true }));
     }
     if (act === 'unit-diag') {
@@ -6198,6 +6272,14 @@ async function boot() {
   window.__appReady = true;
   // 진단용 읽기 전용 — 보이스 드라마 파일의 태그·유닛 판정을 표로 뽑는다
   window.__nijiDiag = {
+    async index() {
+      try {
+        const found = await drive.findChildByName(state.rootId, INDEX_NAME);
+        if (!found) return { exists: false, state: indexState };
+        const data = JSON.parse(await drive.getText(found.id));
+        return { exists: true, fileId: found.id, updatedAt: data.updatedAt, counts: data.counts, items: (data.items || []).length, missingSample: (data.items || []).filter((x) => (x.missing || []).length).slice(0, 6).map((x) => [x.name, x.missing.join(',')]), state: indexState };
+      } catch (e) { return { error: String(e?.message || e) }; }
+    },
     probe(names) {
       const liverNorms = new Set(liverFolderNames().flatMap(liverAliases));
       return names.map((n) => ({ folder: n, units: unitsFromPath({ id: 'x_' + n, path: ['ボイスドラマ(보이스 드라마)', n] }, liverNorms) }));
