@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 144;
+const APP_BUILD = 145;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -2550,6 +2550,16 @@ function renderCollection() {
   }
 
   const livers = displayLivers();
+  // 태그를 아직 못 읽어 라이버를 하나도 모르는 순간엔 터뜨리지 말고 기다린다
+  if (!livers.length) {
+    $("#axisSlot").innerHTML = axisBar();
+    area.innerHTML = emptyHTML({
+      icon: "⏳", title: "라이버를 아직 못 읽었어요",
+      desc: "태그를 읽는 중이에요. 잠시 뒤 다시 눌러 주세요.",
+      actions: `<button class="btn-line primary" data-act="render-retry">다시 시도</button>`,
+    });
+    return;
+  }
   const single = true;
   if (livers.length) state.collectionLiver = livers[0][0];
 
