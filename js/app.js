@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 165;
+const APP_BUILD = 167;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -1209,7 +1209,8 @@ function setConnText(text) {
 /* ─────────────────────────── selection helpers ─────────────────────────── */
 function fileById(id) { return state.files.find((f) => f.id === id) || null; }
 
-function visibleFiles() {
+/** 검색과 필터만 적용한 목록(정렬 없음) — 모아보기도 같은 조건을 따라야 한다 */
+function filteredFiles() {
   let list = state.files;
   const q = state.search.trim().toLowerCase();
   if (q) {
@@ -1224,7 +1225,11 @@ function visibleFiles() {
   if (liver.size) list = list.filter((f) => liversOf(f).concat(unitsOf(f)).some((l) => liver.has(l)));
   if (tag.size) list = list.filter((f) => { const ts = tagsOf(f); return [...tag].every((t) => ts.includes(t)); });
   if (state.offlineOnly) list = list.filter((f) => offlineIds.has(f.id));
-  list = list.slice();
+  return list;
+}
+
+function visibleFiles() {
+  let list = filteredFiles().slice();
   if (state.sort === 'name') {
     // 화면에 보이는 제목 기준 — 숫자는 2 < 10 으로, 같은 시리즈 안은 트랙 번호 순
     list.sort((a, b) => {
@@ -1423,7 +1428,7 @@ function renderControlbar() {
     sel.setAttribute('title', label);
   }
   const ft = $('#btnFilterToggle');
-  if (ft) ft.hidden = state.view === 'folders';
+  if (ft) ft.hidden = false;
   const play = $('#btnPlayAll');
   if (play) {
     const label = (state.view === 'all' && state.folderMode === 'tree') ? '이 폴더 재생' : '전체 재생';
@@ -1438,13 +1443,21 @@ function renderControlbar() {
   if (sh) sh.classList.toggle('is-on', !!player?.shuffle);
 }
 
+/** 상세 화면은 자체 상단 버튼(저장·전체 재생)이 있어 윗줄을 겹쳐 보이지 않게 한다 */
+function syncControlbar() {
+  const bar = $('.controlbar');
+  if (!bar) return;
+  const fileViews = ['all', 'fav', 'folders'];
+  const detailOpen = state.view === 'folders' && (state.openTheme || state.openSeries);
+  bar.hidden = !fileViews.includes(state.view) || !!detailOpen;
+}
+
 function renderAll() {
   renderHeader();
   renderTabs();
   renderFilters();
   renderControlbar();
-  const fileViews = ['all', 'fav', 'folders'];
-  $('.controlbar').hidden = !fileViews.includes(state.view);
+  syncControlbar();
   const area0 = $('#listArea');
   if (area0) area0.innerHTML = '';   // 그리다 실패해도 예전 화면을 남기지 않는다
   try {
@@ -1534,6 +1547,14 @@ function filterSummary() {
   return bits.join(' · ');
 }
 
+/** 모아보기에서 지금 걸려 있는 검색·필터를 보여 주는 줄 */
+function filterChipHTML() {
+  const fs = filterSummary();
+  if (!fs) return '';
+  return `<div class="listhead"><span>조건 · ${esc(fs)}</span>
+    <span class="listhead-acts"><button type="button" class="mini" data-act="reset-search">조건 해제</button></span></div>`;
+}
+
 function listHead(text, extra = '') {
   return `<div class="listhead"><span>${text}</span>${extra}</div>`;
 }
@@ -1544,6 +1565,7 @@ function emptyHTML({ icon = '🎧', title, desc, actions = '' }) {
 
 function renderList() {
   renderListInner();
+  syncControlbar();
   queueVisibleCovers();
 }
 
@@ -2530,9 +2552,10 @@ function groupLatest(group) {
 
 function collectionGroups(liver) {
   const units = unitNames();
+  const base = filteredFiles();
   const files = units.has(liver)
-    ? state.files.filter((f) => unitsOf(f, units).includes(liver))
-    : state.files.filter((f) => liversOf(f).includes(liver));
+    ? base.filter((f) => unitsOf(f, units).includes(liver))
+    : base.filter((f) => liversOf(f).includes(liver));
   const years = new Map();
   for (const f of files) {
     const y = f.year || '연도 미분류';
@@ -2634,7 +2657,7 @@ function themeOf(f) {
 /** every theme in the library with the voices that carry it */
 function themeIndex() {
   const map = new Map();
-  for (const f of state.files) {
+  for (const f of filteredFiles()) {
     for (const t of themeOf(f)) {
       if (!map.has(t)) map.set(t, []);
       map.get(t).push(f);
@@ -2660,8 +2683,15 @@ function themeTileHTML(tag, files) {
 
 function renderThemeDetail(tag) {
   const area = $('#listArea');
-  const files = state.files.filter((f) => themeOf(f).includes(tag));
-  if (!files.length) { state.openTheme = null; return renderCollection(); }
+  const files = filteredFiles().filter((f) => themeOf(f).includes(tag));
+  if (!files.length) {
+    if (!filterSummary()) { state.openTheme = null; return renderCollection(); }
+    area.innerHTML = `<div class="sd-bar"><button type="button" class="sd-ico back" data-act="close-theme" aria-label="뒤로"><svg><use href="#i-chevron"/></svg></button></div>`
+      + `<h2 class="sd-title">${esc(tag)}</h2>` + filterChipHTML()
+      + emptyHTML({ icon: '🔍', title: '조건에 맞는 보이스가 없어요', desc: '걸어 둔 검색·필터를 풀면 다시 보여요.', actions: `<button class="btn-line" data-act="reset-search">조건 초기화</button>` });
+    $('#listFoot').textContent = '';
+    return;
+  }
   const shortLiver = (n) => String(n || '기타').replace(/\s*\([^)]*\)\s*$/, '');
   // 유닛 보이스는 라이버 여럿이 한 파일에 걸려 있다 — 라이버마다 복제하지 않고 유닛 하나로 묶는다
   const byLiver = new Map();
@@ -2696,6 +2726,7 @@ function renderThemeDetail(tag) {
         <button type="button" class="${compact ? '' : 'is-on'}" data-act="theme-view" data-compact="0">목록</button>
       </span>
     </div>
+    ${filterChipHTML()}
     <button type="button" class="sd-play" data-act="theme-play"><svg><use href="#i-play"/></svg>전체 재생</button>
     ${compact ? `<div class="theme-grid">${cells}</div>` : blocks}
   `;
@@ -2713,9 +2744,12 @@ function renderThemeIndex() {
     return 0;   // 보이스 많은 순: themeIndex가 이미 그 순서
   });
   $('#axisSlot').innerHTML = axisBar();
-  area.innerHTML = (themes.length
+  const chip = filterChipHTML();
+  area.innerHTML = chip + (themes.length
       ? `<div class="col-grid">${themes.map(([tag, files]) => themeTileHTML(tag, files)).join('')}</div>`
-      : emptyHTML({ icon: '🏷', title: '아직 테마가 없어요', desc: '보이스 메타데이터를 읽는 중이에요. 잠시 뒤 다시 열어 주세요.' }));
+      : emptyHTML(filterSummary()
+        ? { icon: '🔍', title: '조건에 맞는 테마가 없어요', desc: '걸어 둔 검색·필터를 풀면 다시 보여요.', actions: `<button class="btn-line" data-act="reset-search">조건 초기화</button>` }
+        : { icon: '🏷', title: '아직 테마가 없어요', desc: '보이스 메타데이터를 읽는 중이에요. 잠시 뒤 다시 열어 주세요.' }));
   $('#listFoot').textContent = '';
   for (const [, files] of themes.slice(0, 24)) {
     const rep = files.find((f) => f.folderCoverId) || files.find((f) => coverInfoFor(f)) || files[0];
@@ -2792,7 +2826,18 @@ function renderCollection() {
     <div class="fav-tracks">${favHere.map((f) => cardHTML(f)).join('')}</div>` : '';
 
   $('#axisSlot').innerHTML = axisBar();
-  area.innerHTML = favLiverStrip(cur) + head + favBlock + sections;
+  const chip = filterChipHTML();
+  if (!flat.length && chip) {
+    area.innerHTML = chip + emptyHTML({
+      icon: '🔍', title: '조건에 맞는 보이스가 없어요',
+      desc: '걸어 둔 검색·필터를 풀면 다시 보여요.',
+      actions: `<button class="btn-line" data-act="reset-search">조건 초기화</button>`,
+    });
+    $('#listFoot').textContent = '';
+    scanCategoryLivers();
+    return;
+  }
+  area.innerHTML = chip + favLiverStrip(cur) + head + favBlock + sections;
   $('#listFoot').textContent = '';
   prefetchSeriesCovers(flat);
   queueVisibleCovers();
