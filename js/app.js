@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 133;
+const APP_BUILD = 134;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -2137,6 +2137,13 @@ function unitNames() {
       // 태그를 아직 안 읽었어도 폴더 이름으로 유닛을 채운다 (캐시가 비어도 유닛 탭이 비지 않게)
       if (isGroupVoiceFile(f, p) || !!f.notLiver) {
         for (const name of unitsFromPath(f)) if (!found.get(name)) found.set(name, true);
+        // 앨범(TALB)·아티스트(TPE1)에 유닛 이름이 들어 있는 경우도 유닛으로 본다
+        const hay2 = normName([p.albumArtist, p.album, p.artist].join(' '));
+        for (const e of UNIT_MEMBERS) {
+          if (found.get(e.name)) continue;
+          if (liverNorms.has(normName(e.name))) continue;
+          if (e.keys.some((k) => { const kn = normName(k); return kn && hay2.includes(kn); })) found.set(e.name, true);
+        }
       }
     }
     return new Set([...found].filter(([, group]) => group).map(([name]) => name));
@@ -2147,8 +2154,14 @@ function unitNames() {
 function unitsOf(f, units = null) {
   const set = units || unitNames();
   if (!set.size) return [];
-  const u = ((parsedCache.get(f.id) || {}).albumArtist || '').split(/\s*[/,·]\s*/).map((x) => x.trim()).filter(Boolean);
+  const p = parsedCache.get(f.id) || {};
+  const u = [p.albumArtist || '', p.album || ''].join(' / ').split(/\s*[/,·]\s*/).map((x) => x.trim()).filter(Boolean);
+  const hay = normName([p.albumArtist, p.album, p.artist].join(' '));
   const picked = u.map(unitCanonical).filter((name) => name && set.has(name));
+  for (const e of UNIT_MEMBERS) {
+    if (!set.has(e.name) || picked.includes(e.name)) continue;
+    if (e.keys.some((k) => { const kn = normName(k); return kn && hay.includes(kn); })) picked.push(e.name);
+  }
   for (const name of unitsFromPath(f)) if (set.has(name) && !picked.includes(name)) picked.push(name);
   return picked;
 }
@@ -6098,6 +6111,37 @@ async function boot() {
     if (document.readyState === 'complete') registerSw();
     else window.addEventListener('load', registerSw, { once: true });
   }
+  window.__appReady = true;
+  // 진단용 읽기 전용 — 보이스 드라마 파일의 태그·유닛 판정을 표로 뽑는다
+  window.__nijiDiag = {
+    async tags() {
+      const rows = [];
+      const files = state.files.filter((f) => /ボイスドラマ|보이스 드라마/.test((f.path || []).join(' ')));
+      const u = unitNames();
+      const names = liverFolderNames();
+      for (const f of files) {
+        let p = parsedCache.get(f.id) || null;
+        if (!p) { try { p = await loadParsed(f); } catch { p = null; } }
+        const hay = normName([p && p.artist, p && p.albumArtist, p && p.album, displayName(f.name), (f.path || []).slice(1).join(' ')].join(' '));
+        rows.push({
+          name: f.name,
+          folder: (f.path || []).slice(1).join(' > '),
+          tpe1: (p && p.artist) || '',
+          tpe2: (p && p.albumArtist) || '',
+          talb: (p && p.album) || '',
+          track: (p && p.track) || '',
+          notLiver: !!f.notLiver,
+          group: isGroupVoiceFile(f, p || {}),
+          pathUnits: unitsFromPath(f),
+          units: unitsOf(f, u),
+          livers: liversOf(f),
+          liverFolders: names.length,
+          hayHits: UNIT_MEMBERS.filter((e) => e.keys.some((k) => { const kn = normName(k); return kn && hay.includes(kn); })).map((e) => e.name),
+        });
+      }
+      return { units: [...u], rows };
+    },
+  };
   window.__appReady = true;
   // 유닛 표기 정리용 일회성 도구 (TPE2만 바꾼다)
   window.__nijiTagFix = {
