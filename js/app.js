@@ -1025,7 +1025,7 @@ function cardHTML(f, { playlist = false } = {}) {
   return `
   <article class="card ${playing ? 'is-playing' : ''} ${selected ? 'is-selected' : ''} ${state.selectMode ? 'is-selecting' : ''}" data-id="${esc(f.id)}">
     ${state.selectMode ? `<span class="card-sel">${selected ? '<svg><use href="#i-check"/></svg>' : ''}</span>` : ''}
-    <span class="cov" data-cover="${esc(f.id)}"${cover ? ' data-painted="1"' : ''}>${cover ? `<img src="${cover}" alt="" loading="lazy" />` : '<svg><use href="#i-mic"/></svg>'}</span>
+    <span class="cov" data-cover="${esc(f.id)}"${cover ? ' data-painted="1"' : ''}>${cover ? `<img src="${cover}" alt="" loading="lazy" decoding="async" />` : '<svg><use href="#i-mic"/></svg>'}</span>
     <div class="card-body" data-act="open">
       <div class="card-title"><span class="trk">${esc(trackNoFor(f))}</span>${esc(displayTitleOf(f, { short: true }))}</div>
       <div class="card-sub">
@@ -1420,7 +1420,7 @@ function paintSeries(key) {
     const f = fileById(el.dataset.cover);
     if (!f || seriesKeyOf(f) !== key) continue;
     el.dataset.painted = '1';
-    el.innerHTML = `<img src="${url}" alt="" loading="lazy" />`;
+    el.innerHTML = `<img src="${url}" alt="" loading="lazy" decoding="async" />`;
     const img = el.querySelector('img');
     if (img) img.addEventListener('error', () => {
       seriesCover.delete(key);
@@ -1638,7 +1638,7 @@ function seriesTileHTML(group) {
   const playing = group.files.some((f) => player?.current?.id === f.id);
   return `<button type="button" class="tile ${playing ? 'is-playing' : ''}" data-act="open-series" data-title="${esc(group.title)}" data-ids="${esc(group.files.map((f) => f.id).join(','))}">
     <span class="tile-cov">
-      <span class="cov-box" data-cover="${esc(coverFile ? coverFile.id : '')}"${cov ? ' data-painted="1"' : ''}>${cov ? `<img src="${cov.thumb || cov.full}" alt="" loading="lazy" />` : `<span class="cov-fallback">${esc((group.title || '?').trim().charAt(0))}</span>`}</span>
+      <span class="cov-box" data-cover="${esc(coverFile ? coverFile.id : '')}"${cov ? ' data-painted="1"' : ''}>${cov ? `<img src="${cov.thumb || cov.full}" alt="" loading="lazy" decoding="async" />` : `<span class="cov-fallback">${esc((group.title || '?').trim().charAt(0))}</span>`}</span>
       ${group.files.length > 1 ? `<span class="tile-badge">${group.files.length}</span>` : ''}
       <span class="tile-play"><svg><use href="${playing && player?.isPlaying ? '#i-pause' : '#i-play'}"/></svg></span>
     </span>
@@ -1755,7 +1755,7 @@ function themeTileHTML(tag, files) {
   const livers = [...new Set(files.flatMap((f) => liversOf(f)))];
   return `<button type="button" class="tile" data-act="open-theme" data-tag="${esc(tag)}">
     <span class="tile-cov">
-      <span class="cov-box" data-cover="${esc(rep.id)}"${cov ? ' data-painted="1"' : ''}>${cov ? `<img src="${cov.thumb || cov.full}" alt="" loading="lazy" />` : ''}</span>
+      <span class="cov-box" data-cover="${esc(rep.id)}"${cov ? ' data-painted="1"' : ''}>${cov ? `<img src="${cov.thumb || cov.full}" alt="" loading="lazy" decoding="async" />` : ''}</span>
       <span class="tile-badge">${files.length}</span>
     </span>
     <span class="tile-name">${esc(tag)}</span>
@@ -1924,7 +1924,7 @@ function renderSeriesDetail(groups) {
     <div class="sd-liver">${esc(liver)}</div>
     <div class="sd-art">
       <button type="button" class="sd-nav prev" data-act="series-move" data-dir="-1" aria-label="이전 시리즈" ${prev ? '' : 'disabled'}><svg><use href="#i-chevron"/></svg></button>
-      <span class="sd-cover" data-cover="${esc(coverFile.id)}"${cov ? ' data-painted="1"' : ''}>${cov ? `<img src="${cov.full || cov.thumb}" alt="" />` : ''}</span>
+      <span class="sd-cover" data-cover="${esc(coverFile.id)}"${cov ? ' data-painted="1"' : ''}>${cov ? `<img src="${cov.full || cov.thumb}" alt="" decoding="async" />` : ''}</span>
       <button type="button" class="sd-nav next" data-act="series-move" data-dir="1" aria-label="다음 시리즈" ${next ? '' : 'disabled'}><svg><use href="#i-chevron"/></svg></button>
     </div>
     <h2 class="sd-title">${esc(group.title)}</h2>
@@ -2422,7 +2422,9 @@ async function loadParsed(file, { network = true } = {}) {
   return out;
 }
 
+let primedCache = false;
 async function primeCache() {
+  if (primedCache) return; // 세션에 한 번만 — primeCache마다 전체 parsed 레코드(커버 블롭 포함)를 메모리에 올리지 않는다
   try {
     const rows = await db.all('parsed');
     for (const r of rows) {
@@ -2434,6 +2436,7 @@ async function primeCache() {
         rememberSeriesCover(f, { thumb: p.thumb || p.coverUrl, full: p.coverUrl || p.thumb });
       }
     }
+    primedCache = true;
   } catch {}
 }
 
@@ -2537,31 +2540,44 @@ function saveSession(force = false) {
   });
 }
 
+const uiLast = { id: null, title: '', sub: '', thumb: '', flags: '', playKey: '' };
+
 function updatePlayerUI(st) {
   const bar = $('#playerBar');
   const cur = st.current;
   if (bar) bar.classList.toggle('is-empty', !cur);
 
   if (!cur) {
-    const t = $('#pTitle');
-    if (t) t.textContent = '재생 중인 보이스 없음';
-    const s = $('#pSub');
-    if (s) s.textContent = '전체 재생을 눌러 시작해 보세요';
-    const th = $('#pThumb');
-    if (th) th.innerHTML = '<svg><use href="#i-mic"/></svg>';
+    if (uiLast.id !== null) {
+      uiLast.id = null; uiLast.title = ''; uiLast.sub = ''; uiLast.thumb = ''; uiLast.flags = '';
+      const t = $('#pTitle');
+      if (t) t.textContent = '재생 중인 보이스 없음';
+      const s = $('#pSub');
+      if (s) s.textContent = '전체 재생을 눌러 시작해 보세요';
+      const th = $('#pThumb');
+      if (th) th.innerHTML = '<svg><use href="#i-mic"/></svg>';
+    }
     setSeek(0, 0, true);
   } else {
     const p = parsedCache.get(cur.id) || {};
     const title = $('#pTitle');
-    if (title) title.textContent = displayTitleOf(cur);
+    // timeupdate마다 불리므로 값이 바뀔 때만 DOM을 건드린다
+    const titleText = displayTitleOf(cur);
+    if (title && uiLast.title !== titleText) { uiLast.title = titleText; title.textContent = titleText; }
     const bits = [];
     if (p.artist) bits.push(p.artist);
     if (st.queueLength > 1) bits.push(`${player.queue.findIndex((f) => f.id === cur.id) + 1}/${st.queueLength}`);
     const sub = $('#pSub');
-    if (sub) sub.textContent = bits.join(' · ') || cur.liver || '';
+    const subText = bits.join(' · ') || cur.liver || '';
+    if (sub && uiLast.sub !== subText) { uiLast.sub = subText; sub.textContent = subText; }
     const thumb = $('#pThumb');
-    const cvT = coverOf(cur).thumb;
-    if (thumb) thumb.innerHTML = cvT ? `<img src="${cvT}" alt="" />` : '<svg><use href="#i-mic"/></svg>';
+    const cvT = coverOf(cur).thumb || '';
+    const thumbKey = `${cur.id}|${cvT}`;
+    if (thumb && uiLast.thumb !== thumbKey) {
+      uiLast.thumb = thumbKey;
+      thumb.innerHTML = cvT ? `<img src="${cvT}" alt="" decoding="async" />` : '<svg><use href="#i-mic"/></svg>';
+    }
+    uiLast.id = cur.id;
     const dur = st.duration || p.duration || shared?.data?.durations?.[cur.id] || 0;
     setSeek(st.currentTime, dur || 0, false);
     if (dur > 0 && shared && st.duration > 0 && Math.abs((shared.data.durations?.[cur.id] || 0) - st.duration) > 1) {
@@ -2570,15 +2586,24 @@ function updatePlayerUI(st) {
   }
 
   const playBtn = $('#btnPlay');
-  if (playBtn) playBtn.innerHTML = `<svg><use href="${st.isPlaying ? '#i-pause' : '#i-play'}"/></svg>`;
+  if (playBtn) {
+    const playKey = st.isPlaying ? 'pause' : 'play';
+    if (uiLast.playKey !== playKey) {
+      uiLast.playKey = playKey;
+      playBtn.innerHTML = `<svg><use href="${st.isPlaying ? '#i-pause' : '#i-play'}"/></svg>`;
+    }
+  }
 
   const flags = $('#pFlags');
-  if (flags) flags.innerHTML = [
-    st.loading ? '<span class="pflag">불러오는 중…</span>' : '',
-    st.ab.a != null ? `<span class="pflag">A–B ${fmtTime(st.ab.a)} ~ ${st.ab.b != null ? fmtTime(st.ab.b) : '…'}<button data-act="ab-clear">✕</button></span>` : '',
-    st.sleep.mode ? `<span class="pflag timer">${st.sleep.mode === 'track' ? '트랙 끝나면 정지' : '취침 ' + fmtLeft(st.sleep.endsAt)}<button data-act="sleep-clear">✕</button></span>` : '',
-    cur && offlineIds.has(cur.id) ? '<span class="pflag">오프라인</span>' : '',
-  ].join('');
+  if (flags) {
+    const flagsHTML = [
+      st.loading ? '<span class="pflag">불러오는 중…</span>' : '',
+      st.ab.a != null ? `<span class="pflag">A–B ${fmtTime(st.ab.a)} ~ ${st.ab.b != null ? fmtTime(st.ab.b) : '…'}<button data-act="ab-clear">✕</button></span>` : '',
+      st.sleep.mode ? `<span class="pflag timer">${st.sleep.mode === 'track' ? '트랙 끝나면 정지' : '취침 ' + fmtLeft(st.sleep.endsAt)}<button data-act="sleep-clear">✕</button></span>` : '',
+      cur && offlineIds.has(cur.id) ? '<span class="pflag">오프라인</span>' : '',
+    ].join('');
+    if (uiLast.flags !== flagsHTML) { uiLast.flags = flagsHTML; flags.innerHTML = flagsHTML; }
+  }
   // live lyric highlight in the now-playing sheet
   if (ui.sheet === 'now' && cur) {
     updateNowSheet(st);
@@ -2635,7 +2660,7 @@ function syncCardStates() {
 }
 
 /* ─────────────────────────── sheets ─────────────────────────── */
-const ui = { sheet: null, lyricIdx: -1, sheetFile: null, seg: 'lyrics', panelKey: '', stack: [], queueSel: new Set(), queueSelect: false, memoPin: null, memoLive: false };
+const ui = { sheet: null, lyricIdx: -1, sheetFile: null, seg: 'lyrics', panelKey: '', stack: [], queueSel: new Set(), queueSelect: false, memoPin: null, memoLastT: null };
 
 function openSheet(title, html, { tall = false, full = false } = {}) {
   const sheetEl = $('#sheet');
@@ -2892,7 +2917,7 @@ function openSettings() {
       <p class="hint">공유 메모·태그는 드라이브의 <b>${META_NAME}</b> 파일에 저장되어, 같은 드라이브를 연결한 사람과 함께 볼 수 있어요.</p>
     </div>
 
-    <p class="note" style="text-align:center;margin-top:18px">NIJI VOICE · PWA v1.1 · build 120</p>
+    <p class="note" style="text-align:center;margin-top:18px">NIJI VOICE · PWA v1.1 · build 121</p>
   `, { tall: true });
 
   db.audioUsage().then((u) => {
@@ -3315,13 +3340,69 @@ function rateLabel(rate) {
   return `${String(r)}x`;
 }
 
+/* ── 메모 시간 고정: 대사 줄·입력창에서 잡은 시간, 또는 '전체' ── */
+function memoPinFor(file) {
+  return ui.memoPin && ui.memoPin.fileId === file.id ? ui.memoPin : null;
+}
+
+function setMemoPin(file, t, extra = {}) {
+  const prev = memoPinFor(file) || {};
+  ui.memoPin = {
+    fileId: file.id,
+    t: t == null ? null : Math.max(0, Number(t) || 0),
+    orig: extra.orig != null ? extra.orig : (prev.orig || ''),
+    trans: extra.trans != null ? extra.trans : (prev.trans || ''),
+    auto: extra.auto != null ? extra.auto : false,
+  };
+  if (ui.memoPin.t != null) ui.memoLastT = ui.memoPin.t;
+  return ui.memoPin;
+}
+
+/** 이 트랙에 고정된 시간이 없으면 지금 위치로 하나 만든다 */
+function ensureMemoPin(file) {
+  const pin = memoPinFor(file);
+  if (pin) return pin;
+  const now = player?.current?.id === file.id ? (player.audio.currentTime || 0) : 0;
+  return setMemoPin(file, now, { auto: true });
+}
+
+function memoStampLabel(pin) {
+  const t = pin ? pin.t : null;
+  return t == null ? '전체' : fmtTime(t);
+}
+
+/** 누르면 '구간 시간' ↔ '전체'를 오가는 시간 뱃지 */
+function memoStampHTML(pin) {
+  const t = pin ? pin.t : null;
+  return `<button type="button" class="stamp ${t == null ? 'is-all' : ''}" id="npMemoStamp" data-act="np-stamp" data-t="${t == null ? '' : t}" title="누르면 ‘구간 시간’ ↔ ‘전체’" aria-label="메모 시간: ${memoStampLabel(pin)}">${memoStampLabel(pin)}</button>`;
+}
+
+/** 뱃지 글자만 바꿔 다시 그린다 (가사 스크롤·입력값을 지키기 위해) */
+function updateStampUI() {
+  const el = $('#npMemoStamp');
+  if (!el) return;
+  const pin = ui.memoPin;
+  const t = pin ? pin.t : null;
+  el.dataset.t = t == null ? '' : String(t);
+  el.textContent = memoStampLabel(pin);
+  el.classList.toggle('is-all', t == null);
+}
+
+/** 가사·대사 화면 아래에 붙는 한 줄 메모 입력 바 */
+function lyricMemoBarHTML(pin) {
+  const privOn = isMemoPrivate();
+  return `
+    <div class="np-lyricbar">
+      ${memoStampHTML(pin)}
+      <input id="npMemoInput" type="text" placeholder="이 지점에 메모…" maxlength="200" enterkeyhint="done" />
+      <button type="button" class="lb-scope ${privOn ? 'is-on' : ''}" data-act="np-toggle-priv" aria-label="${privOn ? '나만 보기 메모' : '공유 메모'}" title="${privOn ? '🔒 나만 보기' : '🌐 공유 메모'}">${privOn ? '🔒' : '🌐'}</button>
+      <button type="button" class="lb-send" data-act="np-add-memo">남기기</button>
+    </div>`;
+}
+
 function npMemoHTML(file) {
   const notes = combinedNotesOf(file.id);
-  const curT = player?.current?.id === file.id ? (player.audio.currentTime || 0) : 0;
-  // 자막 줄을 눌러 둔 시간이 있으면 그 시간에 고정한다 (재생이 흘러도 메모 시간이 어긋나지 않게)
-  const pin = ui.memoPin && ui.memoPin.fileId === file.id ? ui.memoPin : null;
-  const pinned = !!pin && !ui.memoLive;
-  const t = pinned ? pin.t : curT;
+  const pin = memoPinFor(file);
   const pinLine = pin ? [pin.orig, pin.trans].filter(Boolean).join(' · ') : '';
   const privOn = isMemoPrivate();
   return `
@@ -3329,14 +3410,9 @@ function npMemoHTML(file) {
       <button type="button" class="priv-toggle ${privOn ? 'is-on' : ''}" data-act="np-toggle-priv">${privOn ? '🔒 나만 보기' : '🌐 공유 메모'}</button>
       <span class="scope-hint">${privOn ? '내 드라이브에만 저장' : '함께 보는 메모'}</span>
     </div>
-    ${pin ? `<div class="np-pinbar ${pinned ? 'is-on' : ''}">
-      <span class="np-pin-t">⏱ ${fmtTime(pin.t)}</span>
-      <span class="np-pin-line">${pinLine ? esc(pinLine) : '재생 중이던 지점'}</span>
-      <button type="button" class="np-pin-switch" data-act="${pinned ? 'np-pin-live' : 'np-pin-use'}">${pinned ? '지금 시간' : '고정하기'}</button>
-    </div>` : ''}
     <div class="np-memo-compose">
-      <button type="button" class="stamp ${pinned ? 'is-on' : ''}" id="npMemoStamp" data-act="np-stamp" data-t="${t}" title="메모에 남길 시간 (누르면 지금 위치로)">${fmtTime(t)}</button>
-      <input id="npMemoInput" type="text" placeholder="이 지점에 남길 메모…" maxlength="200" />
+      ${memoStampHTML(pin)}
+      <input id="npMemoInput" type="text" placeholder="${pinLine ? '이 대사에 남길 메모…' : '이 지점에 남길 메모…'}" maxlength="200" />
       <button type="button" class="send" data-act="np-add-memo">남기기</button>
     </div>
     <div id="npMemoList">
@@ -3373,20 +3449,6 @@ function renderMemoPanel(file, { focus = false, keepText = true } = {}) {
   const inp = $('#npMemoInput');
   if (inp && prev) inp.value = prev;
   if (focus || hadFocus) focusMemoInput();
-}
-
-/** 가사·메모 영역을 접어 둔 상태에서 메모를 열면 입력칸이 잘리지 않게 높이를 확보한다 */
-function ensureMemoPanelHeight(body) {
-  const panel = body?.querySelector('#npPanel');
-  const npEl = body?.querySelector('.np');
-  if (!panel || !npEl) return;
-  const h = panel.getBoundingClientRect().height;
-  const want = Math.min(Math.max(200, Math.round(npEl.clientHeight * 0.36)), Math.max(160, npEl.clientHeight - 140));
-  if (h >= want - 20) return;
-  panel.style.height = `${Math.round(want)}px`;
-  personal.panelH = Math.round(want);
-  saveJSON(PERSONAL_KEY, personal);
-  syncMiniCover(npEl);
 }
 
 /** 가사·메모 시트를 끌어내려 접으면 위의 커버가 그만큼 커진다 */
@@ -3479,21 +3541,17 @@ function npPanelHTML(file, seg) {
         : '<div class="np-art-empty"><svg><use href="#i-mic"/></svg><span>이 보이스에는 앨범 커버가 없어요.</span></div>'}
     </div>`;
   }
+  const pin = memoPinFor(file);
   return `
     <div class="np-panel-head">
-      <span class="np-hint">💬 대사 옆 아이콘을 누르면 그 대사에 바로 메모</span>
       <button type="button" data-act="np-edit-lyrics">자막 편집</button>
     </div>
     ${p.lyrics?.length ? `<div class="lyrics" id="sheetLyrics">${p.lyrics.map((l, i) => `
-      <div class="lrc-row">
-        <button class="lrc-line" data-act="np-seek" data-t="${l.time}" data-i="${i}">
-          <span class="orig">${esc(l.orig)}</span>${l.trans ? `<span class="trans">${esc(l.trans)}</span>` : ''}
-        </button>
-        <button type="button" class="lrc-memo" data-act="np-line-memo" data-i="${i}" data-t="${l.time}" aria-label="이 대사에 메모 남기기" title="이 대사에 메모">
-          <svg><use href="#i-memo"/></svg>
-        </button>
-      </div>`).join('')}</div>`
-      : `<div class="lrc-empty">${p.plainLyrics ? esc(p.plainLyrics) : '이 보이스에는 타임싱크 자막이 없어요.'}</div>`}`;
+      <button class="lrc-line" data-act="np-seek" data-t="${l.time}" data-i="${i}">
+        <span class="orig">${esc(l.orig)}</span>${l.trans ? `<span class="trans">${esc(l.trans)}</span>` : ''}
+      </button>`).join('')}</div>`
+      : `<div class="lrc-empty">${p.plainLyrics ? esc(p.plainLyrics) : '이 보이스에는 타임싱크 자막이 없어요.'}</div>`}
+    ${lyricMemoBarHTML(pin)}`;
 }
 
 function renderNowPanel(file, seg) {
@@ -3524,25 +3582,22 @@ function openNowPlaying() {
   ui.lyricIdx = -1;
   const seg0 = personal.lastSeg === 'memo' ? 'memo' : 'lyrics';
   ui.seg = seg0;
-  if (seg0 === 'memo' && (!ui.memoPin || ui.memoPin.fileId !== file.id)) {
-    // 메모 화면으로 바로 열어도 재생이 흘러가기 전 위치를 잡아 둔다
-    ui.memoPin = { fileId: file.id, t: player.audio.currentTime || 0, orig: '', trans: '' };
-    ui.memoLive = false;
-  }
+  // 가사·메모 어느 쪽으로 열어도 재생이 흘러가기 전 위치를 잡아 둔다
+  ensureMemoPin(file);
   const eyebrow = p.album || file.liver || '지금 재생 중';
   const body = openSheet(eyebrow, `
     <div class="np">
       <div class="np-art-wrap" id="npArtWrap">
         <button type="button" class="np-art-big" id="npArt" data-act="np-cover" aria-label="앨범 커버 크게 보기">
           ${coverOf(file).full || coverOf(file).thumb
-            ? `<img src="${coverOf(file).full || coverOf(file).thumb}" alt="" />`
+            ? `<img src="${coverOf(file).full || coverOf(file).thumb}" alt="" decoding="async" />`
             : `<span class="np-art-empty"><svg><use href="#i-mic"/></svg></span>`}
         </button>
       </div>
       <div class="np-meta">
         <button type="button" class="np-mini" id="npMini" data-act="np-cover" aria-label="앨범 커버 크게 보기">
           ${coverOf(file).thumb || coverOf(file).full
-            ? `<img src="${coverOf(file).thumb || coverOf(file).full}" alt="" />`
+            ? `<img src="${coverOf(file).thumb || coverOf(file).full}" alt="" decoding="async" />`
             : `<svg><use href="#i-mic"/></svg>`}
         </button>
         <div class="np-meta-text">
@@ -3633,11 +3688,8 @@ function openNowPlaying() {
       personal.lastSeg = seg;
       saveJSON(PERSONAL_KEY, personal);
       if (seg === 'memo') {
-        // 이미 고른 자막 줄이 있으면 그 시간, 없으면 넘어오는 순간의 위치를 고정해 둔다
-        if (!ui.memoPin || ui.memoPin.fileId !== file.id) {
-          ui.memoPin = { fileId: file.id, t: player.audio.currentTime || 0, orig: '', trans: '' };
-        }
-        ui.memoLive = false;
+        // 이미 고른 자막 줄이 있으면 그 시간, 없으면 넘어오는 순간의 위치를 잡아 둔다
+        ensureMemoPin(file);
       }
       for (const x of $$('#npSeg button', body)) x.classList.toggle('is-on', x === btn);
       renderNowPanel(file, seg);
@@ -3645,6 +3697,18 @@ function openNowPlaying() {
     });
   }
   bindPanelDrag(body);
+
+  // 가사 탭 입력 바 — 입력을 시작하는 순간의 위치를 뱃지에 잡아 둔다 (재생이 흘러도 안 밀린다)
+  const pinOnType = (e) => {
+    if (e.target?.id !== 'npMemoInput' || ui.seg === 'memo') return;
+    const cur = memoPinFor(file);
+    if (cur && (cur.t == null || cur.auto === false)) return; // 전체거나 대사 줄에서 고른 시간은 그대로
+    const now = player?.current?.id === file.id ? player.audio.currentTime || 0 : 0;
+    setMemoPin(file, now, { auto: true });
+    updateStampUI();
+  };
+  body.addEventListener('focusin', pinOnType);
+  body.addEventListener('input', pinOnType);
 
   body.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-act]');
@@ -3732,70 +3796,40 @@ function openNowPlaying() {
     if (act === 'np-seek') {
       const t = b.dataset.t;
       if (t !== undefined && t !== '') {
-        // 이 자막 줄의 시간을 메모용으로도 기억해 둔다 — 메모 탭으로 넘어가도 시간이 흘러가지 않는다
+        // 이 대사 시간을 메모용으로도 잡아 둔다 — 입력창에 그 시간이 뱃지로 뜬다
         const i = Number(b.dataset.i);
         const line = Number.isFinite(i) ? (currentParsed(file).lyrics || [])[i] : null;
-        if (line) {
-          ui.memoPin = { fileId: file.id, t: Number(t) || 0, orig: line.orig || '', trans: line.trans || '' };
-        } else {
-          ui.memoPin = { fileId: file.id, t: Number(t) || 0, orig: '', trans: '' };
-        }
-        ui.memoLive = false;
+        setMemoPin(file, Number(t), { orig: line?.orig || '', trans: line?.trans || '', auto: false });
+        updateStampUI();
         player.seek(Number(t));
         if (!player.isPlaying) player.toggle();
       }
       return;
     }
-    if (act === 'np-line-memo') {
-      const i = Number(b.dataset.i);
-      const line = (currentParsed(file).lyrics || [])[i];
-      ui.memoPin = {
-        fileId: file.id,
-        t: Number(b.dataset.t) || 0,
-        orig: line?.orig || '',
-        trans: line?.trans || '',
-      };
-      ui.memoLive = false;
-      ui.seg = 'memo';
-      personal.lastSeg = 'memo';
-      saveJSON(PERSONAL_KEY, personal);
-      for (const x of $$('#npSeg button', body)) x.classList.toggle('is-on', x.dataset.seg === 'memo');
-      renderNowPanel(file, 'memo');
-      ensureMemoPanelHeight(body);
-      focusMemoInput();
-      return;
-    }
-    if (act === 'np-pin-live') {
-      ui.memoLive = true;
-      renderMemoPanel(file);
-      return;
-    }
-    if (act === 'np-pin-use') {
-      if (!ui.memoPin || ui.memoPin.fileId !== file.id) {
-        ui.memoPin = { fileId: file.id, t: player.audio.currentTime || 0, orig: '', trans: '' };
-      }
-      ui.memoLive = false;
-      renderMemoPanel(file);
-      return;
-    }
     if (act === 'np-stamp') {
-      const t = player?.current?.id === file.id ? player.audio.currentTime || 0 : 0;
-      ui.memoLive = true;
-      b.dataset.t = String(t);
-      b.textContent = fmtTime(t);
-      b.classList.remove('is-on');
-      const bar = body.querySelector('.np-pinbar');
-      if (bar) {
-        bar.classList.remove('is-on');
-        const sw = bar.querySelector('.np-pin-switch');
-        if (sw) { sw.dataset.act = 'np-pin-use'; sw.textContent = '고정하기'; }
+      // 뱃지를 누르면 ‘구간 시간’ ↔ ‘전체’
+      const cur = memoPinFor(file);
+      if (cur && cur.t != null) {
+        setMemoPin(file, null, { orig: '', trans: '' });
+      } else {
+        const back = Number.isFinite(ui.memoLastT) ? ui.memoLastT : (player?.current?.id === file.id ? player.audio.currentTime || 0 : 0);
+        setMemoPin(file, back, { auto: false });
       }
+      updateStampUI();
       return;
     }
     if (act === 'np-toggle-priv') {
       const next = !isMemoPrivate();
       setMemoPrivate(next);
-      renderMemoPanel(file);
+      if (b.closest('.np-lyricbar')) {
+        // 가사 탭 입력 바는 다시 그리면 스크롤이 튀므로 그 자리에서만 바꿔 준다
+        b.classList.toggle('is-on', next);
+        b.textContent = next ? '🔒' : '🌐';
+        b.title = next ? '🔒 나만 보기' : '🌐 공유 메모';
+        b.setAttribute('aria-label', next ? '나만 보기 메모' : '공유 메모');
+      } else {
+        renderMemoPanel(file);
+      }
       return;
     }
     if (act === 'np-add-memo') {
@@ -3803,19 +3837,24 @@ function openNowPlaying() {
       const text = (inp?.value || '').trim();
       if (!text) { toast('메모 내용을 입력해 주세요.', { err: true }); return; }
       const stampEl = $('#npMemoStamp');
-      const t = stampEl ? Number(stampEl.dataset.t || 0) : 0;
+      const raw = stampEl ? stampEl.dataset.t : '';
+      const t = raw === '' || raw == null ? null : Number(raw); // '전체'면 t=null
       if (isMemoPrivate()) {
         await priv.addNote(file.id, { text, t });
-        toast('나만 보는 메모를 남겼어요');
+        toast(t == null ? '나만 보는 메모를 남겼어요 (전체)' : '나만 보는 메모를 남겼어요');
       } else {
         await shared.addNote(file.id, { author: personal.nickname, authorEmail: currentUserEmail(), text, t });
-        toast('메모를 남겼어요');
+        toast(t == null ? '메모를 남겼어요 (전체)' : '메모를 남겼어요');
       }
-      ui.memoPin = null;
-      ui.memoLive = false;
       renderList();
       renderTabs();
-      renderNowPanel(file, 'memo');
+      if (ui.seg === 'memo') {
+        renderNowPanel(file, 'memo');
+      } else {
+        // 가사 화면은 그대로 두고 입력칸만 비운다 (스크롤·재생 위치 유지)
+        if (inp) inp.value = '';
+        updateStampUI();
+      }
       return;
     }
     if (act === 'memo-reply-open') {
@@ -3920,7 +3959,7 @@ function updateNowSheet(st) {
   if (cov) {
     const url = coverOf(cur).thumb || '';
     const img = cov.querySelector('img');
-    if (url && (!img || img.getAttribute('src') !== url)) cov.innerHTML = `<img src="${url}" alt="" />`;
+    if (url && (!img || img.getAttribute('src') !== url)) cov.innerHTML = `<img src="${url}" alt="" decoding="async" />`;
     else if (!url && !img) cov.innerHTML = '<svg><use href="#i-mic"/></svg>';
   }
 }
@@ -3944,11 +3983,7 @@ function updateNowLyric(time) {
   }
   if (idx === ui.lyricIdx) return;
   ui.lyricIdx = idx;
-  lines.forEach((el, i) => {
-    el.classList.toggle('is-on', i === idx);
-    const row = el.closest('.lrc-row');
-    if (row) row.classList.toggle('is-on', i === idx);
-  });
+  lines.forEach((el, i) => el.classList.toggle('is-on', i === idx));
   if (idx >= 0) {
     const el = lines[idx];
     const box = host;
@@ -4193,7 +4228,7 @@ function openMoreSheet(file, { playlist = false } = {}) {
   const isCurrent = player?.current?.id === file.id;
   const body = openSheet('더보기', `
     <div class="act-head">
-      <span class="act-cov">${cover ? `<img src="${cover}" alt="" />` : '<svg><use href="#i-mic"/></svg>'}</span>
+      <span class="act-cov">${cover ? `<img src="${cover}" alt="" decoding="async" />` : '<svg><use href="#i-mic"/></svg>'}</span>
       <span class="act-meta">
         <div class="act-title">${esc(displayTitleOf(file))}</div>
         <div class="act-sub">${esc([file.liver, file.year, fmtBytes(file.size)].filter(Boolean).join(' · '))}</div>

@@ -832,35 +832,39 @@ body.selmode .btn-playall { opacity: 0; pointer-events: none; }
 .lrc-line.is-on { background: var(--surface-2); }
 .lrc-line.is-on .orig { color: #111827; font-weight: 700; }
 .lrc-line.is-on .trans { color: #6b7280; font-weight: 400; }
-/* 자막 줄 + 그 줄에 바로 메모 남기는 작은 버튼 */
-.lrc-row { display: flex; align-items: center; gap: 2px; border-radius: 12px; }
-.lrc-row .lrc-line { flex: 1 1 auto; min-width: 0; padding-right: 4px; }
-.lrc-memo {
-  flex: 0 0 auto; display: grid; place-items: center;
-  width: 32px; height: 32px; margin-right: 2px; border-radius: 10px;
-  color: var(--faint); opacity: .55;
-  transition: opacity .15s ease, background .15s ease, color .15s ease;
-}
-.lrc-memo svg { width: 15px; height: 15px; }
-.lrc-memo:active { opacity: 1; color: var(--accent); background: var(--accent-soft); }
-.lrc-row.is-on .lrc-memo { opacity: .9; color: var(--text-2); }
-.lrc-row.is-on .lrc-memo:active { color: var(--accent); }
-.np-pinbar {
+
+/* 가사 화면 아래 한 줄 메모 입력 바 */
+.np-lyricbar {
   flex: 0 0 auto;
   display: flex; align-items: center; gap: 6px;
-  margin: 0 0 2px; padding: 5px 6px 5px 9px;
-  border-radius: 10px;
-  background: var(--fill);
-  font-size: 11px; color: var(--muted);
-  min-width: 0;
+  margin-top: 2px; padding: 8px 0 6px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
 }
-.np-pinbar.is-on { background: var(--accent-soft); color: var(--accent); }
-.np-pin-t { flex: 0 0 auto; font-weight: 700; font-variant-numeric: tabular-nums; }
-.np-pin-line { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.np-pin-switch {
-  flex: 0 0 auto; padding: 3px 8px; border-radius: 8px;
-  font-size: 10.5px; font-weight: 700;
-  color: var(--accent); background: rgba(79, 70, 229, .10);
+.np-lyricbar .stamp {
+  flex: 0 0 auto; min-width: 48px; height: 34px; padding: 0 9px;
+  border-radius: 9px;
+  background: var(--fill); color: var(--text-2);
+  font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.np-lyricbar .stamp.is-all { background: var(--accent-soft); color: var(--accent); }
+.np-lyricbar input {
+  flex: 1 1 auto; min-width: 0; height: 34px; padding: 0 12px;
+  border-radius: 9px; border: 1px solid var(--line);
+  background: var(--surface-2);
+  outline: none; font-size: 13px;
+}
+.np-lyricbar input:focus { background: #fff; border-color: rgba(79, 70, 229, .45); }
+.np-lyricbar .lb-scope {
+  flex: 0 0 auto; display: grid; place-items: center;
+  width: 30px; height: 34px; border-radius: 9px;
+  font-size: 13px; opacity: .7;
+}
+.np-lyricbar .lb-scope.is-on { background: var(--accent-soft); opacity: 1; }
+.np-lyricbar .lb-send {
+  flex: 0 0 auto; height: 34px; padding: 0 12px;
+  border-radius: 9px; background: var(--text); color: #fff;
+  font-size: 12.5px; font-weight: 700;
 }
 .lrc-empty { padding: 22px 12px; text-align: center; color: var(--faint); font-size: 12.5px; line-height: 1.7; }
 
@@ -1442,15 +1446,10 @@ button.badge.np-tag::before { content: "#"; opacity: .55; margin-right: 1px; }
 .np-panel .lrc-empty { padding: 20px 12px; }
 .np-panel-head { flex: 0 0 auto; }
 .np-panel-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
   padding: 6px 2px 0;
   font-size: 11.5px; font-weight: 700; color: var(--faint);
   letter-spacing: .02em;
-}
-.np-hint {
-  flex: 1 1 auto; min-width: 0;
-  font-size: 10.5px; font-weight: 600; color: var(--faint);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .np-panel-head button { font-size: 11.5px; font-weight: 600; color: var(--accent); }
 .np-memo-compose { flex: 0 0 auto; display: flex; gap: 6px; align-items: center; padding: 10px 0 4px; }
@@ -1464,6 +1463,9 @@ button.badge.np-tag::before { content: "#"; opacity: .55; margin-right: 1px; }
 .np-memo-compose .stamp.is-on {
   background: var(--accent-soft); color: var(--accent);
   box-shadow: inset 0 0 0 1px rgba(79, 70, 229, .18);
+}
+.np-memo-compose .stamp.is-all {
+  background: var(--accent-soft); color: var(--accent);
 }
 .np-memo-compose input {
   flex: 1 1 auto; min-width: 0; height: 34px;
