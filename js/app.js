@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 146;
+const APP_BUILD = 147;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -1450,6 +1450,7 @@ function renderAll() {
       area.innerHTML = `<div class="empty"><div class="em-ico">⚠️</div><h3>이 화면을 그리지 못했어요</h3>
         <p style="word-break:break-all">${esc(String(e?.message || e))}</p>
         <div class="em-act"><button class="btn-line primary" data-act="render-retry">다시 시도</button>
+        <button class="btn-line" data-act="hard-reload">새로고침</button>
         <button class="btn-line" data-act="err-log">오류 기록</button></div></div>`;
     }
   }
@@ -3870,7 +3871,19 @@ function openSettings() {
         ? `<p class="set-hint" style="margin:0 0 8px">최근 ${list.length}건 · 위가 최신</p><div style="font-family:ui-monospace,monospace;font-size:12px;line-height:1.6;word-break:break-all">${list.map((l) => `<div>${esc(l)}</div>`).join('')}</div>`
         : '<div class="lrc-empty">기록된 오류가 없어요.</div>', { tall: true });
     }
-    if (act === 'render-retry') { renderAll(); }
+    if (act === 'render-retry') { renderAll(); return; }
+    if (act === 'hard-reload') {
+      // 코드 자체가 새로 바뀌었을 땐 화면만 다시 그려서는 안 고쳐진다 — 앱을 통째로 다시 받는다
+      const clear = async () => {
+        try {
+          const wins = (await navigator.serviceWorker?.getRegistrations?.()) || [];
+          await Promise.all(wins.map((r) => r.update().catch(() => {})));
+          for (const k of (await caches?.keys?.()) || []) await caches.delete(k);
+        } catch {}
+      };
+      clear().finally(() => location.reload());
+      return;
+    }
     if (act === 'index-run') { closeSheet(); startIndexing(); }
   });
 }
