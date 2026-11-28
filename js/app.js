@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 150;
+const APP_BUILD = 151;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -1903,8 +1903,12 @@ function paintSeries(key) {
 function collectLivers() {
   const map = new Map();
   const units = unitNames();
+  const isCategory = (name) => NON_LIVER.test(liverKey(name)) || /ボイスドラマ|보이스\s*드라마/i.test(String(name || ''));
   for (const f of state.files) {
-    for (const liver of liversOf(f)) map.set(liver, (map.get(liver) || 0) + 1);
+    for (const liver of liversOf(f)) {
+      if (isCategory(liver) && !units.has(liver)) continue;   // 보이스 드라마 폴더는 라이버가 아니다
+      map.set(liver, (map.get(liver) || 0) + 1);
+    }
     for (const unit of unitsOf(f, units)) map.set(unit, (map.get(unit) || 0) + 1);
   }
   const rank = (name) => (units.has(name) ? 1 : isLiverName(name) ? 0 : 2);
@@ -2709,12 +2713,15 @@ function openLiverSheet() {
   const units = unitNames();
   const tab = state.liverSheetTab === 'unit' ? 'unit' : 'liver';
   const row = (name, n) => `
-        <button type="button" class="liver-row ${name === cur ? 'is-on' : ''}" data-act="choose-liver" data-liver="${esc(name)}">
-          <span class="lib-avatar sm" style="${liverTone(name)}">${esc(liverInitial(name))}</span>
-          <span class="liver-name">${esc(name)}</span>
-          <span class="liver-count">${n}</span>
-          <span class="liver-check">${name === cur ? '<svg><use href="#i-check"/></svg>' : ''}</span>
-        </button>`;
+        <div class="liver-row ${name === cur ? 'is-on' : ''}">
+          <button type="button" class="liver-pick" data-act="choose-liver" data-liver="${esc(name)}">
+            <span class="lib-avatar sm" style="${liverTone(name)}">${esc(liverInitial(name))}</span>
+            <span class="liver-name">${esc(name)}</span>
+            <span class="liver-count">${n}</span>
+            <span class="liver-check">${name === cur ? '<svg><use href="#i-check"/></svg>' : ''}</span>
+          </button>
+          <button type="button" class="liver-heart ${isFavLiver(name) ? 'is-on' : ''}" data-act="fav-row" data-liver="${esc(name)}" aria-label="즐겨찾기"><svg><use href="${isFavLiver(name) ? '#i-heart-fill' : '#i-heart'}"/></svg></button>
+        </div>`;
   const listHTML = (which) => {
     const rows = livers.filter(([name]) => units.has(name) === (which === 'unit'));
     if (!rows.length) {
@@ -2739,6 +2746,17 @@ function openLiverSheet() {
       body.querySelectorAll('[data-act="liver-tab"]').forEach((b) => b.classList.toggle('is-on', b === t));
       const list = body.querySelector('#liverSheetList');
       if (list) list.innerHTML = listHTML(state.liverSheetTab);
+      return;
+    }
+    const h = e.target.closest('[data-act="fav-row"]');
+    if (h) {
+      const name = h.dataset.liver;
+      const on = !isFavLiver(name);
+      setFavLiver(name, on);
+      h.classList.toggle('is-on', on);
+      const use = h.querySelector('use');
+      if (use) use.setAttribute('href', on ? '#i-heart-fill' : '#i-heart');
+      renderList();
       return;
     }
     const b = e.target.closest('[data-act="choose-liver"]');
