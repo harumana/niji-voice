@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 167;
+const APP_BUILD = 168;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -5040,18 +5040,51 @@ function openCoverView(url) {
   document.body.appendChild(ov);
 }
 
+const liverShortOf = (f) => String(f?.liver || '').replace(/\s*\([^)]*\)\s*$/, '');
+
+/** 제목·라이버·시리즈와 겹치는 태그는 지금 재생 화면에서 빼고 보여 준다 */
+function nowTagsOf(f) {
+  const p = currentParsed(f);
+  const drop = [f.liver, liverShortOf(f), seriesNameOf(f), p.album]
+    .filter(Boolean).map(normTxt);
+  const seen = new Set();
+  const out = [];
+  for (const t of tagsOf(f)) {
+    const n = normTxt(t);
+    if (!n || drop.includes(n) || seen.has(n)) continue;
+    seen.add(n);
+    out.push(t);
+  }
+  return out;
+}
+
+/** 지금 재생 화면의 한 줄 설명 — 제목·상단 머리말과 같은 말은 넣지 않는다 */
+function nowSubText(f, p, includeQueue = true) {
+  const titleN = normTxt(displayTitleOf(f, { short: true }));
+  const bits = [];
+  const artist = (p?.artist || '').trim();
+  if (artist && normTxt(artist) !== normTxt(f.liver) && normTxt(artist) !== normTxt(liverShortOf(f))) bits.push(artist);
+  const album = (p?.album || '').trim();
+  if (album && normTxt(album) !== normTxt(liverShortOf(f)) && !titleN.includes(normTxt(album))) bits.push(album);
+  if (includeQueue && player?.queue?.length > 1) {
+    const qi = player.queue.findIndex((x) => x.id === f.id) + 1;
+    if (qi) bits.push(`${qi} / ${player.queue.length}`);
+  }
+  return bits.join(' · ');
+}
+
 function openNowPlaying() {
   if (!player?.current) { toast('재생 중인 보이스가 없어요'); return; }
   const file = player.current;
   const p = currentParsed(file);
-  const tags = tagsOf(file);
+  const tags = nowTagsOf(file);
   ui.sheet = 'now';
   ui.sheetFile = file.id;
   ui.lyricIdx = -1;
   ui.seg = 'lyrics';
   // 재생이 흘러가기 전 위치를 메모 시간으로 잡아 둔다
   ensureMemoPin(file);
-  const eyebrow = p.album || file.liver || '지금 재생 중';
+  const eyebrow = liverShortOf(file) || '지금 재생 중';
   const body = openSheet(eyebrow, `
     <div class="np">
       <div class="np-art-wrap" id="npArtWrap">
@@ -5070,12 +5103,12 @@ function openNowPlaying() {
         <div class="np-meta-text">
         <div class="np-title-row">
           <span class="np-trk" id="npTrk" title="트랙 번호">${esc(trackNoFor(file))}</span>
-          <div class="np-title" id="npTitle">${esc(displayTitleOf(file))}</div>
+          <div class="np-title" id="npTitle">${esc(displayTitleOf(file, { short: true }))}</div>
           <button type="button" class="np-fav ${isFav(file.id) ? 'is-on' : ''}" id="npFav" data-act="np-fav" aria-label="즐겨찾기">
             <svg><use href="${isFav(file.id) ? '#i-star-fill' : '#i-star'}"/></svg>
           </button>
         </div>
-        <div class="np-sub" id="npSub">${esc([p.artist, p.album].filter(Boolean).join(' · ') || file.liver || '')}</div>
+        <div class="np-sub" id="npSub">${esc(nowSubText(file, p))}</div>
         ${(file.liver || tags.length) ? `<div class="np-tags" id="npTags">
           ${file.liver ? `<button type="button" class="badge np-liver" data-act="np-liver" data-liver="${esc(file.liver)}">${esc(file.liver)}</button>` : ''}
           ${tags.map((t) => `<button type="button" class="badge np-tag" data-act="np-tag" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}
@@ -5373,7 +5406,7 @@ function updateNowSheet(st) {
     return;
   }
   const p = currentParsed(cur);
-  const eyebrow = p.album || cur.liver || '지금 재생 중';
+  const eyebrow = liverShortOf(cur) || '지금 재생 중';
   if (ui.sheet === 'now') {
     const titleEl = $('#sheetTitle');
     if (titleEl) titleEl.textContent = eyebrow;
@@ -5405,7 +5438,7 @@ function updateNowSheet(st) {
   const sl = $('#npSleep');
   if (sl) sl.classList.toggle('is-on', !!st.sleep.mode);
   const title = $('#npTitle');
-  if (title) title.textContent = displayTitleOf(cur);
+  if (title) title.textContent = displayTitleOf(cur, { short: true });
   const trk = $('#npTrk');
   if (trk) {
     const no = trackNoFor(cur);
@@ -5413,12 +5446,7 @@ function updateNowSheet(st) {
     trk.hidden = !no;
   }
   const sub = $('#npSub');
-  if (sub) {
-    const bits = [p.artist, p.album].filter(Boolean);
-    const qi = player?.queue?.length > 1 ? player.queue.findIndex((f) => f.id === cur.id) + 1 : 0;
-    if (qi) bits.push(`${qi} / ${player.queue.length}`);
-    sub.textContent = bits.join(' · ') || cur.liver || '';
-  }
+  if (sub) sub.textContent = nowSubText(cur, p);
   const cov = $('#npCover');
   if (cov) {
     const url = coverOf(cur).thumb || '';
