@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 154;
+const APP_BUILD = 155;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -2778,7 +2778,7 @@ function openLiverSheet() {
         <button type="button" data-act="liver-tab" data-tab="liver" class="${tab === 'liver' ? 'is-on' : ''}">라이버</button>
         <button type="button" data-act="liver-tab" data-tab="unit" class="${tab === 'unit' ? 'is-on' : ''}">유닛</button>
       </div>
-      <button type="button" class="liver-sort" data-act="liver-sort">${order === 'new' ? '최신순' : '오래된순'}<svg><use href="#i-chevron"/></svg></button>
+      <button type="button" class="liver-sort${order === 'new' ? ' is-new' : ''}" data-act="liver-sort" aria-label="데뷔순 ${order === 'new' ? '최신 먼저' : '오래된 먼저'}">데뷔순<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19.5V6m0 0-5 5m5-5 5 5"/></svg></button>
     </div>
     <div class="liverlist" id="liverSheetList">${listHTML(tab)}</div>
   `, { tall: true });
