@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 134;
+const APP_BUILD = 135;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -2039,6 +2039,8 @@ const UNIT_MEMBERS = [
     members: ['不破湊', '甲斐田晴'] },
   { name: 'Speciale', keys: ['speciale', 'スペシャル', '스페시알레'],
     members: ['七瀬すず菜', '早乙女ベリー', '雲母たまこ', '酒寄颯馬', '渚トラウト'] },
+  { name: 'すぷれあ', keys: ['すぷれあ', 'スプレア', 'splare', '스푸레아', '스프레아', 'スプレヤ', 'ほしの学園'],
+    members: ['皇れお', '篠宮ゆの', '城瀬いすみ', '花籠つばさ'] },
 ];
 
 /** 유닛 표시 이름 하나로 정리한다 (Heroes of the East → Oriens) */
