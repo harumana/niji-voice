@@ -92,8 +92,7 @@
     </div>
   </header>
 
-  <div class="scroller" id="scroller">
-    <div class="ptr" id="ptr"><span class="ptr-spin"></span><span class="ptr-t">당겨서 새로고침</span></div>
+  <div class="topzone">
     <nav class="tabs" id="viewTabs" aria-label="보기">
       <button class="tab is-on" data-view="all" type="button">전체</button>
       <button class="tab" data-view="folders" type="button">모아보기</button>
@@ -115,7 +114,10 @@
         <button class="tool tool-play" id="btnPlayAll" type="button" aria-label="전체 재생" title="전체 재생"><svg><use href="#i-play"/></svg></button>
       </div>
     </div>
+  </div>
 
+  <div class="scroller" id="scroller">
+    <div class="ptr" id="ptr"><span class="ptr-spin"></span><span class="ptr-t">당겨서 새로고침</span></div>
     <main class="list" id="listArea"></main>
     <div class="listfoot" id="listFoot"></div>
   </div>
@@ -211,6 +213,6 @@
     }
   })();
 </script>
-<script type="module" src="js/app.js?v=175"></script>
+<script type="module" src="js/app.js?v=176"></script>
 </body>
 </html>
