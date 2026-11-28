@@ -5961,6 +5961,16 @@ async function boot() {
     else window.addEventListener('load', registerSw, { once: true });
   }
   window.__appReady = true;
+  // 진단용 읽기 전용 훅 (태그·라이버 귀속 확인)
+  window.__nijiDebug = {
+    categoryFiles: () => state.files.filter((f) => f.notLiver).map((f) => ({
+      id: f.id, name: f.name, liver: f.liver, tried: !!f._liverTried, livers: f._livers || [],
+    })),
+    parsed: (id) => { const p = parsedCache.get(id); return p ? { artist: p.artist, albumArtist: p.albumArtist, album: p.album } : null; },
+    liversOf: (id) => { const f = fileById(id); try { return f ? liversOf(f) : null; } catch (e) { return String(e); } },
+    units: () => [...unitNames()],
+    counts: () => Object.fromEntries(collectLivers()),
+  };
 }
 
 /** renew the hour-long token in the background so relaunch rarely asks again */
