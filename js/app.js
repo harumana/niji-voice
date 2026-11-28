@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 139;
+const APP_BUILD = 140;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -2134,8 +2134,11 @@ function unitCanonical(name) {
  * '2025_Oriens_学パロ…' → 'Oriens', 'すぷれあ(스푸레아)' → 'すぷれあ'
  * 개인 라이버 폴더 이름과 겹치면 유닛이 아니다.
  */
-function unitsFromPath(f, liverNorms = null) {
+function unitsFromPath(f, liverNorms = null, parsed = null) {
   const norms = liverNorms || new Set(liverFolderNames().flatMap(liverAliases));
+  const p = parsed || parsedCache.get(f.id) || {};
+  // 확신 근거: 표에 있는 유닛 이름과 같거나, TPE1에 라이버가 2명 이상 적혀 있을 때만
+  const manyLivers = String(p.artist || '').split(/[/,·]/).map((x) => x.trim()).filter(Boolean).length >= 2;
   const segs = (Array.isArray(f?.path) ? f.path : []).slice(1);
   const out = [];
   for (const seg of segs) {
@@ -2149,6 +2152,8 @@ function unitsFromPath(f, liverNorms = null) {
     if (!n || n.length < 2) continue;
     if (norms.has(n) || (bare && norms.has(bare))) continue;          // 개인 라이버 이름
     if (/^(ボイスドラマ|보이스드라마|원본백업|기타|その他)$/.test(bare)) continue;
+    const known = UNIT_MEMBERS.some((e) => e.keys.some((k) => { const kn = normName(k); return kn && (kn === n || n.includes(kn)); }));
+    if (!known && !manyLivers) continue;   // 확신이 없는 폴더는 유닛에 넣지 않는다 (미분류로 둔다)
     const name = unitCanonical(cand);
     if (name && !out.includes(name)) out.push(name);
   }
@@ -2189,7 +2194,7 @@ function collectUnits() {
       fromTag += 1;
     }
     // 2순위: 태그가 비었을 때만 폴더명으로 추정 (추정한 파일은 근거를 'folder'로 남긴다)
-    if (!fromTag) for (const name of unitsFromPath(f, liverNorms)) add(name, 'folder', f);
+    if (!fromTag) for (const name of unitsFromPath(f, liverNorms, p)) add(name, 'folder', f);
     const hay = normName([p.albumArtist, p.album, p.artist, (f.path || []).slice(1).join(' ')].join(' '));
     for (const e of UNIT_MEMBERS) {
       if (!e.keys.some((k) => { const kn = normName(k); return kn && hay.includes(kn); })) continue;
