@@ -1877,7 +1877,8 @@ const LIVER_COLORS = {
 const NON_LIVER = /^(보이스\s*드라마|ボイスドラマ|원본\s*백업|기타)$/;
 
 function isLiverName(name) {
-  const n = String(name || '').trim();
+  // 'ボイスドラマ(보이스 드라마)'처럼 괄호에 한국어 병기가 붙어도 분류 폴더로 알아본다
+  const n = liverKey(String(name || '').trim());
   if (!n) return false;
   if (NON_LIVER.test(n)) return false;
   if (/^00[_\s]/.test(n)) return false;
