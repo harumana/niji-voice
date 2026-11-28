@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 156;
+const APP_BUILD = 157;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -2122,12 +2122,30 @@ const UNIT_MEMBERS = [
     members: ['皇れお', '篠宮ゆの', '城瀬いすみ', '花籠つばさ'] },
 ];
 
+/**
+ * 태그에서 라이버를 알아볼 명단 — 폴더가 있는 라이버 + 데뷔일·공식색 표에 있는 라이버.
+ * 폴더가 없는 라이버(예: 오리엔스 佐伯イッテツ 등)가 드라마 참여자에서 빠지지 않게 한다.
+ */
+function liverRoster() {
+  const names = liverFolderNames().slice();
+  const seen = new Set(names.map((n) => normName(liverKey(n))));
+  for (const src of [LIVER_COLORS, LIVER_DEBUT]) {
+    for (const n of Object.keys(src)) {
+      const k = normName(liverKey(n));
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      names.push(n);
+    }
+  }
+  return names;
+}
+
 /** 아티스트 태그(TPE1)에 적힌 참여 라이버를 그대로 읽는다 — 명단을 표에 적어 두지 않는다 */
 function participantsOf(f) {
   const p = parsedCache.get(f.id) || {};
   const parts = String(p.artist || '').split(/\s*[/,·]\s*/).map((x) => x.trim()).filter(Boolean);
   if (parts.length < 2) return [];
-  const names = liverFolderNames();
+  const names = liverRoster();
   const out = [];
   for (const part of parts) {
     const n = normName(part);
