@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 142;
+const APP_BUILD = 143;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -1437,8 +1437,29 @@ function renderAll() {
   renderControlbar();
   const fileViews = ['all', 'fav', 'folders'];
   $('.controlbar').hidden = !fileViews.includes(state.view);
-  renderList();
+  try {
+    renderList();
+  } catch (e) {
+    // 화면을 그리다 실패하면 예전 화면이 그대로 남아 탭이 안 바뀐 것처럼 보인다.
+    // 조용히 넘기지 않고 무슨 일인지 화면에 적는다.
+    logError('render:' + state.view, e);
+    const area = $('#listArea');
+    if (area) {
+      area.innerHTML = `<div class="empty"><div class="em-ico">⚠️</div><h3>이 화면을 그리지 못했어요</h3>
+        <p style="word-break:break-all">${esc(String(e?.message || e))}</p>
+        <div class="em-act"><button class="btn-line primary" data-act="render-retry">다시 시도</button>
+        <button class="btn-line" data-act="err-log">오류 기록</button></div></div>`;
+    }
+  }
   renderSelectionBar();
+}
+
+/** 오류를 조용히 삼키지 않고 모아 둔다 (설정 → 오류 기록) */
+function logError(where, e) {
+  const list = (window.__errors ||= []);
+  const line = `${new Date().toISOString().slice(11, 19)} · ${where} · ${String(e?.message || e)}`;
+  if (list[list.length - 1] !== line) list.push(line);
+  if (list.length > 60) list.splice(0, list.length - 60);
 }
 
 /* ─────────────────────────── rendering: list ─────────────────────────── */
@@ -2213,6 +2234,8 @@ function unitsFromPath(f, liverNorms = null, parsed = null) {
   // 확신 근거: 표에 있는 유닛 이름과 같거나, TPE1에 라이버가 2명 이상 적혀 있을 때만
   const manyLivers = String(p.artist || '').split(/[/,·]/).map((x) => x.trim()).filter(Boolean).length >= 2;
   const segs = (Array.isArray(f?.path) ? f.path : []).slice(1);
+  // 그룹 보이스는 `ボイスドラマ` 폴더 안에 모아 둔다 — 그 안에 있으면 일단 그룹 보이스다.
+  const inDrama = segs.some((s) => /ボイスドラマ|보이스\s*드라마|voice\s*drama/i.test(String(s || '')));
   const out = [];
   for (const seg of segs) {
     // '2025_Oriens_…'·'01_작품명'처럼 앞에 붙은 연도·번호를 뗀다
@@ -2226,7 +2249,7 @@ function unitsFromPath(f, liverNorms = null, parsed = null) {
     if (norms.has(n) || (bare && norms.has(bare))) continue;          // 개인 라이버 이름
     if (/^(ボイスドラマ|보이스드라마|원본백업|기타|その他)$/.test(bare)) continue;
     const table = UNIT_MEMBERS.find((e) => e.keys.some((k) => { const kn = normName(k); return kn && (kn === n || n.includes(kn)); }));
-    if (!table && !manyLivers) continue;   // 확신이 없는 폴더는 유닛에 넣지 않는다 (미분류로 둔다)
+    if (!table && !manyLivers && !inDrama) continue;   // 확신이 없는 폴더는 유닛에 넣지 않는다 (미분류로 둔다)
     // 표에 있는 이름이 폴더명에 들어 있으면 표의 표시 이름을 쓴다 ('…ほしの学園文化祭' → すぷれあ)
     const name = table ? table.name : unitCanonical(cand);
     if (name && !out.includes(name)) out.push(name);
@@ -2255,7 +2278,8 @@ function collectUnits() {
   };
   for (const f of state.files) {
     const p = parsedCache.get(f.id) || {};
-    const group = isGroupVoiceFile(f, p) || !!f.notLiver;
+    const group = isGroupVoiceFile(f, p) || !!f.notLiver
+      || (Array.isArray(f?.path) ? f.path : []).some((s) => /ボイスドラマ|보이스\s*드라마|voice\s*drama/i.test(String(s || '')));
     if (!group) continue;
     // 1순위: 그룹 아티스트(TPE2) 태그
     let fromTag = 0;
@@ -3690,6 +3714,14 @@ function openSettings() {
               <p class="hint">폴더명 → 그룹 아티스트 태그 → 표 순서로 유닛을 알아봐요. 새 유닛도 폴더만 제대로 있으면 자동으로 잡혀요.</p>
             </div>
             <div class="field">
+              <label>오류 기록</label>
+              <div class="row">
+                <span class="set-hint" id="errCount" style="margin:0;flex:1 1 auto">${(window.__errors || []).length ? `${(window.__errors || []).length}건 쌓였어요` : '아직 없어요'}</span>
+                <button class="mini" data-act="err-log">보기</button>
+              </div>
+              <p class="hint">화면이 안 넘어가거나 멈출 때 여기 남아요. 문의할 때 이 내용을 보내 주세요.</p>
+            </div>
+            <div class="field">
               <label>연결 해제</label>
               <button class="btn-secondary danger-row" data-act="disconnect">이 기기에서 연결 끊기</button>
               <p class="hint">연결만 끊어요. 드라이브의 파일과 메모는 지워지지 않아요.</p>
@@ -3799,6 +3831,13 @@ function openSettings() {
           .map(([name, info]) => `<div style="display:flex;gap:6px"><b style="flex:1 1 auto">${esc(name)}</b><span>${label[info.basis] || info.basis} · ${info.ids.size}개</span></div>`).join('')
         : '인식된 유닛이 없어요.';
     }
+    if (act === 'err-log') {
+      const list = (window.__errors || []).slice().reverse();
+      openSheet('오류 기록', list.length
+        ? `<p class="set-hint" style="margin:0 0 8px">최근 ${list.length}건 · 위가 최신</p><div style="font-family:ui-monospace,monospace;font-size:12px;line-height:1.6;word-break:break-all">${list.map((l) => `<div>${esc(l)}</div>`).join('')}</div>`
+        : '<div class="lrc-empty">기록된 오류가 없어요.</div>', { tall: true });
+    }
+    if (act === 'render-retry') { renderAll(); }
     if (act === 'index-run') { closeSheet(); startIndexing(); }
   });
 }
