@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 160;
+const APP_BUILD = 161;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -1693,9 +1693,10 @@ function folderToggle() {
 /** 목록 머리 오른쪽에 붙는 컴팩트 토글 */
 function folderToggleInline() {
   const on = state.folderMode === 'tree';
-  return `<button type="button" class="mini mini-toggle ${on ? 'is-on' : ''}" data-act="folder-mode" aria-pressed="${on}">
-    <svg><use href="${on ? '#i-folder-open' : '#i-folder'}"/></svg>폴더별
-  </button>`;
+  return `<div class="seg mini-seg" role="group" aria-label="보기 방식">
+    <button type="button" class="${on ? 'is-on' : ''}" data-act="folder-mode" data-mode="tree" aria-pressed="${on}">폴더별</button>
+    <button type="button" class="${on ? '' : 'is-on'}" data-act="folder-mode" data-mode="flat" aria-pressed="${!on}">파일별</button>
+  </div>`;
 }
 
 /* ── lazy ID3 covers: one range read per series, shared by its tracks ── */
@@ -6233,7 +6234,9 @@ async function onListClick(e) {
   }
   if (act === 'folder-mode') {
     const el = action.matches('input') ? action : action.querySelector('input');
-    const on = el ? !!el.checked : state.folderMode !== 'tree';
+    const mode = action.dataset.mode;
+    const on = mode ? mode === 'tree' : (el ? !!el.checked : state.folderMode !== 'tree');
+    if (mode && on === (state.folderMode === 'tree')) return;   // 이미 그 보기면 그대로
     state.folderMode = on ? 'tree' : 'collection';
     state.openSeries = null;
     state.openTheme = null;
