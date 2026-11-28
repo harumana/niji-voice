@@ -2624,7 +2624,7 @@ function syncCardStates() {
 }
 
 /* ─────────────────────────── sheets ─────────────────────────── */
-const ui = { sheet: null, lyricIdx: -1, sheetFile: null, seg: 'lyrics', panelKey: '', stack: [], queueSel: new Set(), queueSelect: false };
+const ui = { sheet: null, lyricIdx: -1, sheetFile: null, seg: 'lyrics', panelKey: '', stack: [], queueSel: new Set(), queueSelect: false, memoPin: null, memoLive: false };
 
 function openSheet(title, html, { tall = false, full = false } = {}) {
   const sheetEl = $('#sheet');
@@ -3306,15 +3306,25 @@ function rateLabel(rate) {
 
 function npMemoHTML(file) {
   const notes = combinedNotesOf(file.id);
-  const t = player?.current?.id === file.id ? (player.audio.currentTime || 0) : 0;
+  const curT = player?.current?.id === file.id ? (player.audio.currentTime || 0) : 0;
+  // 자막 줄을 눌러 둔 시간이 있으면 그 시간에 고정한다 (재생이 흘러도 메모 시간이 어긋나지 않게)
+  const pin = ui.memoPin && ui.memoPin.fileId === file.id ? ui.memoPin : null;
+  const pinned = !!pin && !ui.memoLive;
+  const t = pinned ? pin.t : curT;
+  const pinLine = pin ? [pin.orig, pin.trans].filter(Boolean).join(' · ') : '';
   const privOn = isMemoPrivate();
   return `
     <div class="np-memo-scope">
       <button type="button" class="priv-toggle ${privOn ? 'is-on' : ''}" data-act="np-toggle-priv">${privOn ? '🔒 나만 보기' : '🌐 공유 메모'}</button>
       <span class="scope-hint">${privOn ? '내 드라이브에만 저장' : '함께 보는 메모'}</span>
     </div>
+    ${pin ? `<div class="np-pinbar ${pinned ? 'is-on' : ''}">
+      <span class="np-pin-t">⏱ ${fmtTime(pin.t)}</span>
+      <span class="np-pin-line">${pinLine ? esc(pinLine) : '재생 중이던 지점'}</span>
+      <button type="button" class="np-pin-switch" data-act="${pinned ? 'np-pin-live' : 'np-pin-use'}">${pinned ? '지금 시간' : '고정하기'}</button>
+    </div>` : ''}
     <div class="np-memo-compose">
-      <button type="button" class="stamp" data-act="np-stamp" data-t="${t}" title="현재 재생 위치">${fmtTime(t)}</button>
+      <button type="button" class="stamp ${pinned ? 'is-on' : ''}" id="npMemoStamp" data-act="np-stamp" data-t="${t}" title="메모에 남길 시간 (누르면 지금 위치로)">${fmtTime(t)}</button>
       <input id="npMemoInput" type="text" placeholder="이 지점에 남길 메모…" maxlength="200" />
       <button type="button" class="send" data-act="np-add-memo">남기기</button>
     </div>
@@ -3322,7 +3332,7 @@ function npMemoHTML(file) {
       ${notes.length ? notes.map((n) => `
         <div class="memo-card ${n.isPrivate ? 'is-private' : ''}" data-note-card="${esc(n.id)}">
           <div class="memo" data-note="${esc(n.id)}">
-            <button type="button" class="memo-time" data-act="np-seek" data-t="${n.t ?? ''}">${n.t != null ? fmtTime(n.t) : '전체'}</button>
+            <button type="button" class="memo-time" data-act="np-seek-memo" data-t="${n.t ?? ''}">${n.t != null ? fmtTime(n.t) : '전체'}</button>
             <div class="memo-body">
               <div class="memo-text">${esc(n.text)}</div>
               <div class="memo-meta">${n.isPrivate ? '<span class="privbadge">🔒 나만 보기</span>' : esc(displayAuthor(n))} · ${esc(fmtDate(n.createdAt))} ${isNewNote(n) ? '<span class="newbadge">NEW</span>' : ''}
@@ -3334,6 +3344,38 @@ function npMemoHTML(file) {
         </div>`).join('')
         : '<div class="note" style="padding:14px 4px">아직 메모가 없어요. 재생 중 원하는 지점에서 남겨 보세요.</div>'}
     </div>`;
+}
+
+function focusMemoInput() {
+  const inp = $('#npMemoInput');
+  if (!inp) return;
+  try { inp.focus({ preventScroll: true }); } catch (_) { try { inp.focus(); } catch (_) {} }
+  // 키보드가 올라오며 입력창이 가려지지 않게
+  setTimeout(() => { try { inp.scrollIntoView({ block: 'nearest' }); } catch (_) {} }, 120);
+}
+
+/** 메모 패널을 다시 그려도 쓰던 글과 커서가 날아가지 않게 */
+function renderMemoPanel(file, { focus = false, keepText = true } = {}) {
+  const prev = keepText ? ($('#npMemoInput')?.value || '') : '';
+  const hadFocus = document.activeElement && document.activeElement.id === 'npMemoInput';
+  renderNowPanel(file, 'memo');
+  const inp = $('#npMemoInput');
+  if (inp && prev) inp.value = prev;
+  if (focus || hadFocus) focusMemoInput();
+}
+
+/** 가사·메모 영역을 접어 둔 상태에서 메모를 열면 입력칸이 잘리지 않게 높이를 확보한다 */
+function ensureMemoPanelHeight(body) {
+  const panel = body?.querySelector('#npPanel');
+  const npEl = body?.querySelector('.np');
+  if (!panel || !npEl) return;
+  const h = panel.getBoundingClientRect().height;
+  const want = Math.min(Math.max(200, Math.round(npEl.clientHeight * 0.36)), Math.max(160, npEl.clientHeight - 140));
+  if (h >= want - 20) return;
+  panel.style.height = `${Math.round(want)}px`;
+  personal.panelH = Math.round(want);
+  saveJSON(PERSONAL_KEY, personal);
+  syncMiniCover(npEl);
 }
 
 /** 가사·메모 시트를 끌어내려 접으면 위의 커버가 그만큼 커진다 */
@@ -3431,9 +3473,14 @@ function npPanelHTML(file, seg) {
       <button type="button" data-act="np-edit-lyrics">자막 편집</button>
     </div>
     ${p.lyrics?.length ? `<div class="lyrics" id="sheetLyrics">${p.lyrics.map((l, i) => `
-      <button class="lrc-line" data-act="np-seek" data-t="${l.time}" data-i="${i}">
-        <span class="orig">${esc(l.orig)}</span>${l.trans ? `<span class="trans">${esc(l.trans)}</span>` : ''}
-      </button>`).join('')}</div>`
+      <div class="lrc-row">
+        <button class="lrc-line" data-act="np-seek" data-t="${l.time}" data-i="${i}">
+          <span class="orig">${esc(l.orig)}</span>${l.trans ? `<span class="trans">${esc(l.trans)}</span>` : ''}
+        </button>
+        <button type="button" class="lrc-memo" data-act="np-line-memo" data-i="${i}" data-t="${l.time}" aria-label="이 대사에 메모 남기기" title="이 대사에 메모">
+          <svg><use href="#i-memo"/></svg>
+        </button>
+      </div>`).join('')}</div>`
       : `<div class="lrc-empty">${p.plainLyrics ? esc(p.plainLyrics) : '이 보이스에는 타임싱크 자막이 없어요.'}</div>`}`;
 }
 
@@ -3465,6 +3512,11 @@ function openNowPlaying() {
   ui.lyricIdx = -1;
   const seg0 = personal.lastSeg === 'memo' ? 'memo' : 'lyrics';
   ui.seg = seg0;
+  if (seg0 === 'memo' && (!ui.memoPin || ui.memoPin.fileId !== file.id)) {
+    // 메모 화면으로 바로 열어도 재생이 흘러가기 전 위치를 잡아 둔다
+    ui.memoPin = { fileId: file.id, t: player.audio.currentTime || 0, orig: '', trans: '' };
+    ui.memoLive = false;
+  }
   const eyebrow = p.album || file.liver || '지금 재생 중';
   const body = openSheet(eyebrow, `
     <div class="np">
@@ -3568,6 +3620,13 @@ function openNowPlaying() {
       ui.seg = seg;
       personal.lastSeg = seg;
       saveJSON(PERSONAL_KEY, personal);
+      if (seg === 'memo') {
+        // 이미 고른 자막 줄이 있으면 그 시간, 없으면 넘어오는 순간의 위치를 고정해 둔다
+        if (!ui.memoPin || ui.memoPin.fileId !== file.id) {
+          ui.memoPin = { fileId: file.id, t: player.audio.currentTime || 0, orig: '', trans: '' };
+        }
+        ui.memoLive = false;
+      }
       for (const x of $$('#npSeg button', body)) x.classList.toggle('is-on', x === btn);
       renderNowPanel(file, seg);
       if (seg === 'lyrics') updateNowLyric(player.audio.currentTime || 0);
@@ -3650,7 +3709,7 @@ function openNowPlaying() {
     if (act === 'np-queue') { openQueue(); return; }
     if (act === 'np-more') { openMoreSheet(file); return; }
     if (act === 'np-edit-lyrics') { openLyricsSheet(file); return; }
-    if (act === 'np-seek') {
+    if (act === 'np-seek-memo') {
       const t = b.dataset.t;
       if (t !== undefined && t !== '') {
         player.seek(Number(t));
@@ -3658,23 +3717,80 @@ function openNowPlaying() {
       }
       return;
     }
+    if (act === 'np-seek') {
+      const t = b.dataset.t;
+      if (t !== undefined && t !== '') {
+        // 이 자막 줄의 시간을 메모용으로도 기억해 둔다 — 메모 탭으로 넘어가도 시간이 흘러가지 않는다
+        const i = Number(b.dataset.i);
+        const line = Number.isFinite(i) ? (currentParsed(file).lyrics || [])[i] : null;
+        if (line) {
+          ui.memoPin = { fileId: file.id, t: Number(t) || 0, orig: line.orig || '', trans: line.trans || '' };
+        } else {
+          ui.memoPin = { fileId: file.id, t: Number(t) || 0, orig: '', trans: '' };
+        }
+        ui.memoLive = false;
+        player.seek(Number(t));
+        if (!player.isPlaying) player.toggle();
+      }
+      return;
+    }
+    if (act === 'np-line-memo') {
+      const i = Number(b.dataset.i);
+      const line = (currentParsed(file).lyrics || [])[i];
+      ui.memoPin = {
+        fileId: file.id,
+        t: Number(b.dataset.t) || 0,
+        orig: line?.orig || '',
+        trans: line?.trans || '',
+      };
+      ui.memoLive = false;
+      ui.seg = 'memo';
+      personal.lastSeg = 'memo';
+      saveJSON(PERSONAL_KEY, personal);
+      for (const x of $$('#npSeg button', body)) x.classList.toggle('is-on', x.dataset.seg === 'memo');
+      renderNowPanel(file, 'memo');
+      ensureMemoPanelHeight(body);
+      focusMemoInput();
+      return;
+    }
+    if (act === 'np-pin-live') {
+      ui.memoLive = true;
+      renderMemoPanel(file);
+      return;
+    }
+    if (act === 'np-pin-use') {
+      if (!ui.memoPin || ui.memoPin.fileId !== file.id) {
+        ui.memoPin = { fileId: file.id, t: player.audio.currentTime || 0, orig: '', trans: '' };
+      }
+      ui.memoLive = false;
+      renderMemoPanel(file);
+      return;
+    }
     if (act === 'np-stamp') {
       const t = player?.current?.id === file.id ? player.audio.currentTime || 0 : 0;
+      ui.memoLive = true;
       b.dataset.t = String(t);
       b.textContent = fmtTime(t);
+      b.classList.remove('is-on');
+      const bar = body.querySelector('.np-pinbar');
+      if (bar) {
+        bar.classList.remove('is-on');
+        const sw = bar.querySelector('.np-pin-switch');
+        if (sw) { sw.dataset.act = 'np-pin-use'; sw.textContent = '고정하기'; }
+      }
       return;
     }
     if (act === 'np-toggle-priv') {
       const next = !isMemoPrivate();
       setMemoPrivate(next);
-      renderNowPanel(file, 'memo');
+      renderMemoPanel(file);
       return;
     }
     if (act === 'np-add-memo') {
       const inp = $('#npMemoInput');
       const text = (inp?.value || '').trim();
       if (!text) { toast('메모 내용을 입력해 주세요.', { err: true }); return; }
-      const stampEl = body.querySelector('[data-act="np-stamp"]');
+      const stampEl = $('#npMemoStamp');
       const t = stampEl ? Number(stampEl.dataset.t || 0) : 0;
       if (isMemoPrivate()) {
         await priv.addNote(file.id, { text, t });
@@ -3683,6 +3799,8 @@ function openNowPlaying() {
         await shared.addNote(file.id, { author: personal.nickname, authorEmail: currentUserEmail(), text, t });
         toast('메모를 남겼어요');
       }
+      ui.memoPin = null;
+      ui.memoLive = false;
       renderList();
       renderTabs();
       renderNowPanel(file, 'memo');
@@ -3784,7 +3902,11 @@ function updateNowLyric(time) {
   }
   if (idx === ui.lyricIdx) return;
   ui.lyricIdx = idx;
-  lines.forEach((el, i) => el.classList.toggle('is-on', i === idx));
+  lines.forEach((el, i) => {
+    el.classList.toggle('is-on', i === idx);
+    const row = el.closest('.lrc-row');
+    if (row) row.classList.toggle('is-on', i === idx);
+  });
   if (idx >= 0) {
     const el = lines[idx];
     const box = host;
@@ -4401,13 +4523,19 @@ function bindPullToRefresh() {
   const ptr = $('#ptr');
   if (!sc || !ptr) return;
   const label = ptr.querySelector('.ptr-t');
-  const TH = 46;
-  let startY = 0, pulling = false, dist = 0, busy = false;
+  const TH = 48;          // 이만큼 당기면 놓아서 새로고침
+  const MAX = 88;
+  const atTop = () => sc.scrollTop <= 2;
+  let startX = 0, startY = 0;
+  let tracking = false;   // 손가락이 닿아 방향을 재는 중
+  let pulling = false;    // 아래로 당기는 중 — 스크롤 대신 우리가 받는다
+  let dist = 0, busy = false;
 
   const render = () => {
     const p = Math.min(dist / TH, 1);
     ptr.style.opacity = String(p);
-    ptr.style.transform = `translateY(${Math.min(dist, 54)}px)`;
+    ptr.style.transform = `translateY(${Math.min(dist, 62)}px)`;
+    ptr.style.setProperty('--p', String(p));
     ptr.classList.toggle('is-ready', dist >= TH);
     if (!busy) label.textContent = dist >= TH ? '놓아서 새로고침' : '당겨서 새로고침';
   };
@@ -4418,40 +4546,73 @@ function bindPullToRefresh() {
     dist = 0;
   };
 
-  sc.addEventListener('touchstart', (e) => {
+  const begin = (e) => {
     if (busy || e.touches.length !== 1) return;
-    if (sc.scrollTop > 0) return;
-    startY = e.touches[0].clientY;
-    pulling = true;
+    tracking = true;
+    pulling = false;
     dist = 0;
-  }, { passive: true });
+    startX = e.touches[0].clientX;
+    startY = e.touches[0].clientY;
+  };
 
-  sc.addEventListener('touchmove', (e) => {
-    if (!pulling || busy) return;
+  const move = (e) => {
+    if (busy || !tracking || e.touches.length !== 1) return;
     const dy = e.touches[0].clientY - startY;
-    if (dy <= 0 || sc.scrollTop > 0) { pulling = false; reset(); return; }
-    dist = Math.min(dy * 0.55, 72);
+    const dx = e.touches[0].clientX - startX;
+    if (!pulling) {
+      // 목록 맨 위에서 아래로 내리는 손짓만 받는다 (가로 스와이프는 그대로 넘긴다)
+      if (!atTop() || dy <= 0) { tracking = false; return; }
+      if (Math.abs(dx) > Math.abs(dy) + 2) { tracking = false; return; }
+      pulling = true;   // 첫 아래쪽 move부터 스크롤을 막는다 — 늦으면 iOS가 제스처를 가져간다
+    }
+    if (!atTop()) { pulling = false; tracking = false; reset(); return; }
+    // iOS가 이 손짓을 스크롤로 가져가면 touchcancel이 와서 새로고침이 걸리지 않는다 — 첫 move부터 막는다
+    if (e.cancelable) e.preventDefault();
+    dist = Math.min(Math.max(dy, 0) * 0.7, MAX);
     render();
-  }, { passive: true });
+  };
 
-  const end = async () => {
+  const finish = async () => {
+    tracking = false;
     if (!pulling) return;
     pulling = false;
     if (dist < TH) { reset(); return; }
     busy = true;
     ptr.classList.add('is-busy');
     ptr.style.opacity = '1';
-    ptr.style.transform = 'translateY(10px)';
+    ptr.style.transform = 'translateY(14px)';
     label.textContent = '새로고침 중…';
     try {
       await refreshCurrentView();
+    } catch (_) {
+      /* 새로고침 실패 안내는 refreshCurrentView/refresh가 이미 띄운다 */
     } finally {
       busy = false;
       reset();
     }
   };
-  sc.addEventListener('touchend', end, { passive: true });
-  sc.addEventListener('touchcancel', () => { pulling = false; reset(); }, { passive: true });
+  const cancel = () => {
+    tracking = false;
+    if (!pulling) return;
+    pulling = false;
+    reset();
+  };
+
+  sc.addEventListener('touchstart', begin, { passive: true });
+  sc.addEventListener('touchmove', move, { passive: false });
+  sc.addEventListener('touchend', finish, { passive: true });
+  sc.addEventListener('touchcancel', cancel, { passive: true });
+  // 상단 로고·아이콘 줄에서 당겨도 되게 (손이 닿기 쉬운 자리)
+  const hdr = document.querySelector('.hdr');
+  if (hdr) {
+    hdr.addEventListener('touchstart', begin, { passive: true });
+    hdr.addEventListener('touchmove', move, { passive: false });
+    hdr.addEventListener('touchend', finish, { passive: true });
+    hdr.addEventListener('touchcancel', cancel, { passive: true });
+  }
+  // 손가락이 스크롤 영역 밖에서 떨어지거나 취소돼도 멈춘 채로 남지 않게
+  window.addEventListener('touchend', finish, { passive: true });
+  window.addEventListener('touchcancel', cancel, { passive: true });
 }
 
 /* list interactions */
