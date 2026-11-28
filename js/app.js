@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 145;
+const APP_BUILD = 146;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -2066,6 +2066,27 @@ const UNIT_MEMBERS = [
   { name: 'すぷれあ', keys: ['すぷれあ', 'スプレア', 'splare', '스푸레아', '스프레아', 'スプレヤ', 'ほしの学園'],
     members: ['皇れお', '篠宮ゆの', '城瀬いすみ', '花籠つばさ'] },
 ];
+
+/** 이 파일이 들어가는 라이버들 — 분류 폴더 파일은 태그·폴더명에서 참여 라이버를 찾는다 */
+function liversOf(f) {
+  if (!f) return [];
+  const own = f.liver || '기타';
+  if (isLiverName(liverKey(own))) return [own];
+  if (f._liverTried) return f._livers || [own];
+  const p = parsedCache.get(f.id) || {};
+  const names = liverFolderNames();
+  const hay = normName([p.artist, p.albumArtist, p.album, displayName(f.name), (f.path || []).slice(1).join(' ')].join(' '));
+  const hits = names.filter((name) => liverAliases(name).some((a) => a && hay.includes(a)));
+  // 유닛 이름만 적힌 보이스 드라마도 그 유닛 멤버의 모아보기에 뜨게 한다
+  const table = UNIT_MEMBERS.find((e) => e.keys.some((k) => { const kn = normName(k); return kn && hay.includes(kn); }));
+  const viaUnit = table
+    ? names.filter((name) => table.members.some((m) => liverAliases(name).includes(normName(m)) || normName(liverKey(name)) === normName(m)))
+    : [];
+  const merged = [...new Set([...hits, ...viaUnit])];
+  // 태그를 아직 못 읽었을 수 있으니 빈 결과는 캐시하지 않는다 (다음에 다시 찾아본다)
+  if (merged.length) { f._livers = merged; f._liverTried = true; return merged; }
+  return [own];
+}
 
 /** 여러 라이버가 함께 낸 보이스인가 — 아티스트에 구분자가 있거나 2명 이상이 귀속된다 */
 function isGroupVoiceFile(f, p = null) {
