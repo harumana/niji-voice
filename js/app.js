@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 149;
+const APP_BUILD = 150;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -1944,6 +1944,9 @@ const LIVER_COLORS = {
   '叶': '#ABD3D8',
   '伊波ライ': '#DCFF50',
   'エクス・アルビオ': '#5C9BBC',
+  // FAC2RS(ファクトゥールズ) — 공식 키 컬러 (리ュール #FFBDC2 · ロビュスト #AED8F9)
+  'リュール・ファクトゥール': '#FFBDC2',
+  'ロビュスト・ファクトゥール': '#AED8F9',
 };
 
 /** '甲斐田晴(카이다 하루)' → '甲斐田晴' */
@@ -1983,6 +1986,8 @@ const LIVER_ALIASES_EXTRA = {
   '叶': ['kanae', '카나에'],
   '伊波ライ': ['inami rai'],
   'エクス・アルビオ': ['ex albio'],
+  'リュール・ファクトゥール': ['lueur facteur', '뤼에르 파크퇴르', '뤼에르 팍퇴르'],
+  'ロビュスト・ファクトゥール': ['robuste facteur', '로뷔스트 파크퇴르', '로뷔스트 팍퇴르'],
 };
 
 /** 라이버 표시 이름 → 비교용 별칭들 */
