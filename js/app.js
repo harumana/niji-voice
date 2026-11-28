@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 131;
+const APP_BUILD = 132;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -2030,9 +2030,8 @@ function liverFolderNames() {
  * 실제 공식 유닛 멤버만 적고, 이 드라이브에 폴더가 있는 라이버만 붙는다.
  */
 const UNIT_MEMBERS = [
-  { name: 'Oriens', keys: ['oriens', 'オリエンス', '오리엔스'],
-    members: ['佐伯イッテツ', '赤城ウェン', '宇佐美リト', '緋八マナ'] },
-  { name: 'Heroes of the East', keys: ['heroes of the east', 'ヒーローズオブジイースト'],
+  // Heroes of the East는 별개 유닛이 아니라 Oriens다 — 표시 이름을 Oriens 하나로 모은다
+  { name: 'Oriens', keys: ['oriens', 'オリエンス', '오리엔스', 'heroes of the east', 'ヒーローズオブジイースト'],
     members: ['佐伯イッテツ', '赤城ウェン', '宇佐美リト', '緋八マナ'] },
   { name: 'MECHATU-A', keys: ['mechatu-a', 'メカツアー', 'メカツア', '메카츠아'],
     members: ['佐伯イッテツ', '赤城ウェン', '宇佐美リト', '緋八マナ', '星導ショウ', '小柳ロウ', '伊波ライ', '叢雲カゲツ'] },
@@ -2041,6 +2040,16 @@ const UNIT_MEMBERS = [
   { name: 'Speciale', keys: ['speciale', 'スペシャル', '스페시알레'],
     members: ['七瀬すず菜', '早乙女ベリー', '雲母たまこ', '酒寄颯馬', '渚トラウト'] },
 ];
+
+/** 유닛 표시 이름 하나로 정리한다 (Heroes of the East → Oriens) */
+function unitCanonical(name) {
+  const n = normName(name);
+  if (!n) return '';
+  for (const e of UNIT_MEMBERS) {
+    if (e.keys.some((k) => normName(k) === n)) return e.name;
+  }
+  return String(name || '').trim();
+}
 
 /** 폴더 이름에 유닛 이름이 들어 있으면 태그를 아직 안 읽어도 유닛으로 알아본다 */
 function unitsFromPath(f) {
@@ -2114,7 +2123,7 @@ function unitNames() {
       const u = p.albumArtist;
       if (!u) continue;
       for (const part of String(u).split(/\s*[/,·]\s*/)) {
-        const name = part.trim();
+        const name = unitCanonical(part.trim());
         if (!name) continue;
         const n = normName(name);
         const bare = normName(liverKey(name));
@@ -2139,7 +2148,7 @@ function unitsOf(f, units = null) {
   const set = units || unitNames();
   if (!set.size) return [];
   const u = ((parsedCache.get(f.id) || {}).albumArtist || '').split(/\s*[/,·]\s*/).map((x) => x.trim()).filter(Boolean);
-  const picked = u.filter((name) => set.has(name));
+  const picked = u.map(unitCanonical).filter((name) => name && set.has(name));
   for (const name of unitsFromPath(f)) if (set.has(name) && !picked.includes(name)) picked.push(name);
   return picked;
 }
