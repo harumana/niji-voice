@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 157;
+const APP_BUILD = 158;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -1900,10 +1900,15 @@ function paintSeries(key) {
   }
 }
 
+/** 분류 폴더 이름(보이스 드라마 등)은 라이버가 아니다 */
+function isCategoryName(name) {
+  return NON_LIVER.test(liverKey(name)) || /ボイスドラマ|보이스\s*드라마|voice\s*drama/i.test(String(name || ''));
+}
+
 function collectLivers() {
   const map = new Map();
   const units = unitNames();
-  const isCategory = (name) => NON_LIVER.test(liverKey(name)) || /ボイスドラマ|보이스\s*드라마/i.test(String(name || ''));
+  const isCategory = isCategoryName;
   for (const f of state.files) {
     for (const liver of liversOf(f)) {
       if (isCategory(liver) && !units.has(liver)) continue;   // 보이스 드라마 폴더는 라이버가 아니다
@@ -1975,6 +1980,16 @@ const LIVER_DEBUT = {
   '山田龍一郎': '2026-08-27',
   'リュール・ファクトゥール': '2026-11-27',
   'ロビュスト・ファクトゥール': '2026-11-27',
+  '不破湊': '2019-11-28',
+  '佐伯イッテツ': '2023-03-30',
+  '赤城ウェン': '2023-03-30',
+  '宇佐美リト': '2023-03-30',
+  '星導ショウ': '2023-04-26',
+  '小柳ロウ': '2023-04-26',
+  '叢雲カゲツ': '2023-04-26',
+  '七瀬すず菜': '2024-08-13',
+  '早乙女ベリー': '2024-08-13',
+  '雲母たまこ': '2024-08-13',
 };
 
 /** 이름에서 데뷔일을 찾는다 — 모르는 이름은 뒤로 */
@@ -2164,12 +2179,19 @@ function liversOf(f) {
   if (f._liverTried) return f._livers || [own];
   const tagged = participantsOf(f);
   if (tagged.length) { f._livers = tagged; f._liverTried = true; return tagged; }
+  // 태그가 비어 있는 보이스 드라마 — 폴더·그룹 태그로 유닛을 찾아 그 멤버를 참여자로 둔다
+  const unit = unitOfFile(f);
+  const members = UNIT_MEMBERS.find((e) => e.name === unit);
+  if (members && members.members.length) {
+    const list = members.members.slice();
+    f._livers = list; f._liverTried = true; return list;
+  }
   const p = parsedCache.get(f.id) || {};
   const names = liverFolderNames();
   const hay = normName([p.album, displayName(f.name), (f.path || []).slice(1).join(' ')].join(' '));
   const hits = names.filter((name) => liverAliases(name).some((a) => a && hay.includes(a)));
   if (hits.length) { f._livers = hits; f._liverTried = true; return hits; }
-  return [own];
+  return isCategoryName(own) ? [] : [own];
 }
 
 /** 여러 라이버가 함께 낸 보이스인가 — 아티스트에 구분자가 있거나 2명 이상이 귀속된다 */
@@ -2416,6 +2438,11 @@ function unitNames() {
 }
 
 /** 이 파일이 속한 유닛들 */
+function unitOfFile(f) {
+  const list = unitsOf(f);
+  return list.length ? list[0] : '';
+}
+
 function unitsOf(f) {
   const out = [];
   for (const [name, info] of collectUnits()) if (info.ids.has(f.id)) out.push(name);
