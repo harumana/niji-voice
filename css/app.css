@@ -1526,12 +1526,14 @@ button.badge.np-tag::before { content: "#"; opacity: .55; margin-right: 1px; }
 
 .np-pills {
   flex: 0 0 auto;
-  display: flex; flex-wrap: wrap; gap: 5px; row-gap: 6px;
-  justify-content: center; align-items: center;
+  display: flex; flex-wrap: nowrap; gap: 3.5px;
+  justify-content: safe center; align-items: center;
   width: 100%;
   margin-top: 8px;
   padding: 0 1px;
+  overflow-x: auto; scrollbar-width: none;
 }
+.np-pills::-webkit-scrollbar { display: none; }
 .np-pill-n {
   display: inline-grid; place-items: center;
   min-width: 15px; height: 15px; padding: 0 4px;
@@ -1541,15 +1543,15 @@ button.badge.np-tag::before { content: "#"; opacity: .55; margin-right: 1px; }
 }
 .np-pill {
   flex: 0 0 auto;
-  display: inline-flex; align-items: center; gap: 4px;
-  height: 28px; padding: 0 8px;
+  display: inline-flex; align-items: center; gap: 3px;
+  height: 27px; padding: 0 6px;
   border-radius: 999px;
   background: var(--surface-2); color: var(--muted);
-  font-size: 10px; font-weight: 650;
+  font-size: 9.5px; font-weight: 650;
   letter-spacing: -.01em;
   white-space: nowrap;
 }
-.np-pill svg { width: 11px; height: 11px; }
+.np-pill svg { width: 10.5px; height: 10.5px; }
 .np-pill.is-on { background: var(--accent-soft); color: var(--accent); }
 .np-optrow { flex: 0 0 auto; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 8px; }
 .np-optrow .chip { height: 30px; font-size: 12px; }

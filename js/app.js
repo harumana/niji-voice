@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 180;
+const APP_BUILD = 181;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -3925,8 +3925,6 @@ function openSheet(title, html, { tall = false, full = false } = {}) {
     ui.stack = [];
   }
   $('#sheetTitle').textContent = title;
-  const headShare = $('#sheetShare');
-  if (headShare) headShare.hidden = (ui.sheet || '') !== 'now';
   const body = document.createElement('div');
   body.className = 'sheet-body';
   body.id = 'sheetBody';
@@ -4056,8 +4054,6 @@ function closeSheet() {
     sheetEl.style.transition = '';
     overlay.style.opacity = '';
     ui.sheet = prev.sheet;
-    const headShareBack = $('#sheetShare');
-    if (headShareBack) headShareBack.hidden = (prev.sheet || '') !== 'now';
     bindSheetSwipe(true);
     if (prev.sheet === 'now' && player?.current) {
       refreshNowSheet();
@@ -4068,8 +4064,6 @@ function closeSheet() {
   }
   overlay.hidden = true;
   ui.sheet = null;
-  const headShareOff = $('#sheetShare');
-  if (headShareOff) headShareOff.hidden = true;
   ui.sheetFile = null;
   ui.lyricIdx = -1;
   sheetEl.style.transform = '';
@@ -5361,6 +5355,7 @@ function openNowPlaying() {
         <button type="button" class="np-pill" id="npRate" data-act="np-rate">${rateLabel(player.rate)}</button>
         <button type="button" class="np-pill ${player.sleep.mode ? 'is-on' : ''}" id="npSleep" data-act="np-sleep"><svg><use href="#i-moon"/></svg>취침</button>
         <button type="button" class="np-pill" data-act="np-queue"><svg><use href="#i-list"/></svg>재생목록</button>
+        <button type="button" class="np-pill" id="npShare" data-act="np-share"><svg><use href="#i-share"/></svg>공유</button>
         <button type="button" class="np-pill" data-act="np-more"><svg><use href="#i-more"/></svg>더보기</button>
       </div>
       <div class="np-optrow" id="npSleepOpt" hidden>
@@ -5526,6 +5521,7 @@ function openNowPlaying() {
       return;
     }
     if (act === 'np-queue') { openQueue(); return; }
+    if (act === 'np-share') { openShareSheet({ kind: 'track', file, at: player.audio?.currentTime || 0 }); return; }
     if (act === 'np-notes') { ensureMemoPin(file); openNoteSheet(file); return; }
     if (act === 'np-more') { openMoreSheet(file); return; }
     if (act === 'np-edit-lyrics') { openLyricsSheet(file); return; }
@@ -6301,12 +6297,6 @@ function bindEvents() {
 
   // 공유 링크로 들어온 해시가 바뀌면 그 자리로 이동한다
   window.addEventListener('hashchange', () => { lastRoute = ''; applyRoute(); });
-
-  // 재생 화면 머리줄의 공유 버튼 — 지금 듣는 자리를 그대로 링크로
-  on('#sheetShare', 'click', () => {
-    if (!player?.current) { toast('재생 중인 보이스가 없어요'); return; }
-    openShareSheet({ kind: 'track', file: player.current, at: player.audio?.currentTime || 0 });
-  });
 
   $('#viewTabs').addEventListener('click', (e) => {
     const b = e.target.closest('.tab');
