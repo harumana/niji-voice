@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 181;
+const APP_BUILD = 182;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -5366,6 +5366,11 @@ function openNowPlaying() {
       <div class="np-optrow" id="npRateOpt" hidden>
         ${[0.75, 1, 1.25, 1.5].map((r) => `<button type="button" class="chip ${Math.abs((player.rate || 1) - r) < 0.001 ? 'is-on' : ''}" data-act="np-rate-set" data-rate="${r}">${rateLabel(r)}</button>`).join('')}
       </div>
+      <div class="np-optrow" id="npShareOpt" hidden>
+        <button type="button" class="chip" id="npShareTime" data-act="np-share-time">지금 시간 포함</button>
+        <button type="button" class="chip" data-act="np-share-copy">링크 복사</button>
+        <button type="button" class="chip" data-act="np-share-send">공유하기</button>
+      </div>
       <div class="np-drag" id="npDrag" role="separator" aria-label="자막 영역 높이 조절"><span></span></div>
       <div class="np-panel" id="npPanel">${npPanelHTML(file)}</div>
     </div>
@@ -5462,6 +5467,9 @@ function openNowPlaying() {
       if (row) row.hidden = !row.hidden;
       const srow = $('#npSleepOpt');
       if (srow) srow.hidden = true;
+      const shrow = $('#npShareOpt');
+      if (shrow) shrow.hidden = true;
+      $('#npShare')?.classList.remove('is-on');
       return;
     }
     if (act === 'np-rate-set') {
@@ -5498,6 +5506,9 @@ function openNowPlaying() {
       if (row) row.hidden = !row.hidden;
       const rrow = $('#npRateOpt');
       if (rrow) rrow.hidden = true;
+      const shrow = $('#npShareOpt');
+      if (shrow) shrow.hidden = true;
+      $('#npShare')?.classList.remove('is-on');
       return;
     }
     if (act === 'np-sleep-set') {
@@ -5521,7 +5532,69 @@ function openNowPlaying() {
       return;
     }
     if (act === 'np-queue') { openQueue(); return; }
-    if (act === 'np-share') { openShareSheet({ kind: 'track', file, at: player.audio?.currentTime || 0 }); return; }
+    if (act === 'np-share') {
+      const row = $('#npShareOpt');
+      if (!row) return;
+      const willOpen = row.hidden;
+      row.hidden = !willOpen;
+      const srow = $('#npSleepOpt');
+      if (srow) srow.hidden = true;
+      const rrow = $('#npRateOpt');
+      if (rrow) rrow.hidden = true;
+      $('#npShare')?.classList.toggle('is-on', willOpen);
+      if (willOpen) {
+        const at = Math.max(0, Math.round(Number(player.audio?.currentTime) || 0));
+        row.dataset.at = String(at);
+        const tbtn = $('#npShareTime');
+        if (tbtn) {
+          const on = at >= 5;
+          tbtn.classList.toggle('is-on', on);
+          tbtn.textContent = on ? `지금 시간 포함 (${fmtTime(at)})` : '지금 시간 포함';
+        }
+      }
+      return;
+    }
+    if (act === 'np-share-time') {
+      const row = $('#npShareOpt');
+      const tbtn = $('#npShareTime');
+      if (row && tbtn) {
+        const at = Math.max(0, Math.round(Number(row.dataset.at ?? player.audio?.currentTime) || 0));
+        const next = !tbtn.classList.contains('is-on');
+        tbtn.classList.toggle('is-on', next);
+        tbtn.textContent = next ? `지금 시간 포함 (${fmtTime(at)})` : '지금 시간 포함';
+      }
+      return;
+    }
+    if (act === 'np-share-copy') {
+      const row = $('#npShareOpt');
+      const tbtn = $('#npShareTime');
+      const withTime = !!tbtn?.classList.contains('is-on');
+      const at = Math.max(0, Math.round(Number(row?.dataset.at ?? player.audio?.currentTime) || 0));
+      const link = shareUrlOf({ kind: 'track', file, at }, withTime);
+      const ok = await copyText(link);
+      toast(ok ? '링크를 복사했어요' : '링크를 복사하지 못했어요', { err: !ok });
+      if (ok && row) { row.hidden = true; $('#npShare')?.classList.remove('is-on'); }
+      return;
+    }
+    if (act === 'np-share-send') {
+      const row = $('#npShareOpt');
+      const tbtn = $('#npShareTime');
+      const withTime = !!tbtn?.classList.contains('is-on');
+      const at = Math.max(0, Math.round(Number(row?.dataset.at ?? player.audio?.currentTime) || 0));
+      const link = shareUrlOf({ kind: 'track', file, at }, withTime);
+      const title = displayTitleOf(file) || 'NIJI VOICE';
+      if (navigator.share) {
+        try {
+          await navigator.share({ title, text: title, url: link });
+          if (row) { row.hidden = true; $('#npShare')?.classList.remove('is-on'); }
+          return;
+        } catch { return; }
+      }
+      const ok = await copyText(link);
+      toast(ok ? '공유를 지원하지 않아 링크를 복사했어요' : '링크를 복사하지 못했어요', { err: !ok });
+      if (ok && row) { row.hidden = true; $('#npShare')?.classList.remove('is-on'); }
+      return;
+    }
     if (act === 'np-notes') { ensureMemoPin(file); openNoteSheet(file); return; }
     if (act === 'np-more') { openMoreSheet(file); return; }
     if (act === 'np-edit-lyrics') { openLyricsSheet(file); return; }
