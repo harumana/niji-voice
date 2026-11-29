@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 185;
+const APP_BUILD = 186;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -3066,9 +3066,6 @@ function openSeriesSheet() {
     <button type="button" class="act-item" data-act="s-play">
       <span class="ai"><svg><use href="#i-play"/></svg></span><span class="al">전체 재생</span>
     </button>
-    <button type="button" class="act-item" data-act="s-share">
-      <span class="ai"><svg><use href="#i-share"/></svg></span><span class="al">공유</span>
-    </button>
     <button type="button" class="act-item" data-act="s-offline">
       <span class="ai"><svg><use href="#i-download"/></svg></span><span class="al">오프라인 일괄 저장</span><span class="av">${files.length}개</span>
     </button>
@@ -3085,10 +3082,6 @@ function openSeriesSheet() {
     const act = b.dataset.act;
     const ids = files.map((f) => f.id);
     if (act === 's-play') { closeAllSheets(); player.playFiles(files, 0); toast(`${files.length}개 재생 시작`); }
-    if (act === 's-share') {
-      openShareSheet({ kind: 'series', title: state.openSeries?.title || '', liver: state.openSeries?.liver || '' });
-      return;
-    }
     if (act === 's-offline') { closeAllSheets(); offlineMany(files); }
     if (act === 's-tag') { openTagSheet(ids); }
     if (act === 's-pl') { openPlaylistPicker(ids); }
@@ -4095,17 +4088,6 @@ function openSettings() {
     <div class="set-scroll">
 
       <section class="set-sec">
-        <div class="set-cap">공유 링크</div>
-        <p class="set-desc">카톡 등에서 복사한 링크를 이 앱에서 바로 열어요.</p>
-        <div class="set-card">
-          <div class="set-row">
-            <div class="set-l"><b>링크로 보이스·시리즈 열기</b><span>새 웹 창에서 다시 로그인하지 않아도 돼요.</span></div>
-            <button class="mini has-content" data-act="open-link">열기</button>
-          </div>
-        </div>
-      </section>
-
-      <section class="set-sec">
         <div class="set-cap">연결</div>
         <p class="set-desc">드라이브와 이어져 있는지 확인해요.</p>
         <div class="set-card">
@@ -4284,10 +4266,6 @@ function openSettings() {
       showDisconnected();
       toast('연결을 해제했어요.');
       closeSheet();
-    }
-    if (act === 'open-link') {
-      openLinkOpenSheet();
-      return;
     }
     if (act === 'clear-offline') {
       if (!confirm('오프라인 저장한 보이스를 모두 지울까요?')) return;
@@ -5373,7 +5351,6 @@ function openNowPlaying() {
         <button type="button" class="np-pill" id="npRate" data-act="np-rate">${rateLabel(player.rate)}</button>
         <button type="button" class="np-pill ${player.sleep.mode ? 'is-on' : ''}" id="npSleep" data-act="np-sleep"><svg><use href="#i-moon"/></svg>취침</button>
         <button type="button" class="np-pill" data-act="np-queue"><svg><use href="#i-list"/></svg>재생목록</button>
-        <button type="button" class="np-pill" id="npShare" data-act="np-share"><svg><use href="#i-share"/></svg>공유</button>
         <button type="button" class="np-pill" data-act="np-more"><svg><use href="#i-more"/></svg>더보기</button>
       </div>
       <div class="np-optrow" id="npSleepOpt" hidden>
@@ -5383,33 +5360,6 @@ function openNowPlaying() {
       </div>
       <div class="np-optrow" id="npRateOpt" hidden>
         ${[0.75, 1, 1.25, 1.5].map((r) => `<button type="button" class="chip ${Math.abs((player.rate || 1) - r) < 0.001 ? 'is-on' : ''}" data-act="np-rate-set" data-rate="${r}">${rateLabel(r)}</button>`).join('')}
-      </div>
-      <div class="np-share-pop" id="npSharePop" hidden>
-        <div class="np-share-card" role="dialog" aria-label="공유">
-          <div class="np-share-bar">
-            <h3>공유</h3>
-            <button type="button" class="np-share-x" data-act="np-share-close" aria-label="닫기">×</button>
-          </div>
-          <div class="share-head">
-            <div class="share-kind">보이스</div>
-            <div class="share-name">${esc(displayTitleOf(file))}</div>
-            ${[file.liver, file.year].filter(Boolean).length ? `<div class="share-sub">${esc([file.liver, file.year].filter(Boolean).join(' · '))}</div>` : ''}
-          </div>
-          <div class="set-card" style="margin-top:12px">
-            <div class="set-row">
-              <label class="set-l" for="npShareTime"><b>지금 시간 포함</b><span id="npShareTimeHint">처음부터 열려요</span></label>
-              <label class="switchrow" style="flex:0 0 auto"><input type="checkbox" id="npShareTime" /></label>
-            </div>
-          </div>
-          <div class="share-url" id="npShareUrl"></div>
-          <button type="button" class="act-item" data-act="np-share-copy">
-            <span class="ai"><svg><use href="#i-link"/></svg></span><span class="al">링크 복사</span>
-          </button>
-          <button type="button" class="act-item" data-act="np-share-send">
-            <span class="ai"><svg><use href="#i-share"/></svg></span><span class="al">공유하기</span>
-          </button>
-          <p class="set-hint" style="margin:10px 0 0">같은 드라이브를 함께 쓰는 사람만 열 수 있어요. 받는 사람은 자기 구글 계정으로 로그인하면 바로 열려요.</p>
-        </div>
       </div>
       <div class="np-drag" id="npDrag" role="separator" aria-label="자막 영역 높이 조절"><span></span></div>
       <div class="np-panel" id="npPanel">${npPanelHTML(file)}</div>
@@ -5495,24 +5445,6 @@ function openNowPlaying() {
 
   bindPanelDrag(body);
   bindNowDismiss(body.querySelector('.np'), body);
-
-  const sharePop = $('#npSharePop');
-  if (sharePop) {
-    sharePop.addEventListener('click', (e) => {
-      if (e.target === sharePop) sharePop.hidden = true;
-    });
-    const shareChk = $('#npShareTime');
-    if (shareChk) {
-      shareChk.addEventListener('change', () => {
-        const at = Math.max(0, Math.round(Number(sharePop.dataset.at ?? player.audio?.currentTime) || 0));
-        const on = !!shareChk.checked;
-        const hint = $('#npShareTimeHint');
-        const box = $('#npShareUrl');
-        if (hint) hint.textContent = on ? `${fmtTime(at)}부터 열려요` : '처음부터 열려요';
-        if (box) box.textContent = shareUrlOf({ kind: 'track', file, at }, on);
-      });
-    }
-  }
 
   // 자막 아래 입력 바 — 입력을 시작하는 순간의 위치를 뱃지에 잡아 둔다 (재생이 흘러도 안 밀린다)
   const pinOnType = (e) => {
@@ -5632,57 +5564,6 @@ function openNowPlaying() {
       return;
     }
     if (act === 'np-queue') { openQueue(); return; }
-    if (act === 'np-share') {
-      const pop = $('#npSharePop');
-      if (!pop) return;
-      const srow = $('#npSleepOpt');
-      if (srow) srow.hidden = true;
-      const rrow = $('#npRateOpt');
-      if (rrow) rrow.hidden = true;
-      const at = Math.max(0, Math.round(Number(player.audio?.currentTime) || 0));
-      pop.dataset.at = String(at);
-      const chk = $('#npShareTime');
-      const hint = $('#npShareTimeHint');
-      const box = $('#npShareUrl');
-      const on = at >= 5;
-      if (chk) chk.checked = on;
-      if (hint) hint.textContent = on ? `${fmtTime(at)}부터 열려요` : '처음부터 열려요';
-      if (box) box.textContent = shareUrlOf({ kind: 'track', file, at }, on);
-      pop.hidden = false;
-      return;
-    }
-    if (act === 'np-share-close') {
-      const pop = $('#npSharePop');
-      if (pop) pop.hidden = true;
-      return;
-    }
-    if (act === 'np-share-copy') {
-      const pop = $('#npSharePop');
-      const chk = $('#npShareTime');
-      const withTime = !!chk?.checked;
-      const at = Math.max(0, Math.round(Number(pop?.dataset.at ?? player.audio?.currentTime) || 0));
-      const link = shareUrlOf({ kind: 'track', file, at }, withTime);
-      const ok = await copyText(link);
-      toast(ok ? '링크를 복사했어요' : '링크를 복사하지 못했어요. 위 주소를 길게 눌러 복사해 주세요.', { err: !ok });
-      return;
-    }
-    if (act === 'np-share-send') {
-      const pop = $('#npSharePop');
-      const chk = $('#npShareTime');
-      const withTime = !!chk?.checked;
-      const at = Math.max(0, Math.round(Number(pop?.dataset.at ?? player.audio?.currentTime) || 0));
-      const link = shareUrlOf({ kind: 'track', file, at }, withTime);
-      const title = displayTitleOf(file) || 'NIJI VOICE';
-      if (navigator.share) {
-        try {
-          await navigator.share({ title, text: title, url: link });
-          return;
-        } catch { return; }
-      }
-      const ok = await copyText(link);
-      toast(ok ? '공유를 지원하지 않아 링크를 복사했어요' : '링크를 복사하지 못했어요', { err: !ok });
-      return;
-    }
     if (act === 'np-notes') { ensureMemoPin(file); openNoteSheet(file); return; }
     if (act === 'np-more') { openMoreSheet(file); return; }
     if (act === 'np-edit-lyrics') { openLyricsSheet(file); return; }
@@ -6421,10 +6302,6 @@ function openMoreSheet(file, { playlist = false } = {}) {
       <span class="ai"><svg><use href="#i-list"/></svg></span>
       <span class="al">재생목록에 추가</span>
     </button>
-    <button type="button" class="act-item" data-act="m-share">
-      <span class="ai"><svg><use href="#i-share"/></svg></span>
-      <span class="al">공유</span>
-    </button>
     ${playlist ? `<button type="button" class="act-item danger" data-act="m-pl-remove">
       <span class="ai"><svg><use href="#i-close"/></svg></span>
       <span class="al">이 재생목록에서 빼기</span>
@@ -6443,10 +6320,6 @@ function openMoreSheet(file, { playlist = false } = {}) {
     if (act === 'm-memo') { openMemoSheet(file); return; }
     if (act === 'm-lyrics') { openLyricsSheet(file); return; }
     if (act === 'm-pl') { openPlaylistPicker([file.id]); return; }
-    if (act === 'm-share') {
-      openShareSheet({ kind: 'track', file, at: player?.current?.id === file.id ? (player.audio?.currentTime || 0) : 0 });
-      return;
-    }
     if (act === 'm-pl-remove') { removeFromPlaylist(file.id); return; }
     if (act === 'm-offline') {
       await toggleOffline(file);
@@ -6613,7 +6486,6 @@ async function refreshCurrentView() {
 
   $('#btnRefresh').addEventListener('click', refreshCurrentView);
 
-  $('#btnOpenLink')?.addEventListener('click', openLinkOpenSheet);
   $('#btnSettings').addEventListener('click', openSettings);  $('#btnNick').addEventListener('click', openNickname);
   $('#connState').addEventListener('click', () => {
     if (settings.clientId && !drive.connected) loadLive({ interactive: true }).catch(() => {});
