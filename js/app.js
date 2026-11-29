@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 184;
+const APP_BUILD = 185;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -4095,6 +4095,17 @@ function openSettings() {
     <div class="set-scroll">
 
       <section class="set-sec">
+        <div class="set-cap">공유 링크</div>
+        <p class="set-desc">카톡 등에서 복사한 링크를 이 앱에서 바로 열어요.</p>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-l"><b>링크로 보이스·시리즈 열기</b><span>새 웹 창에서 다시 로그인하지 않아도 돼요.</span></div>
+            <button class="mini has-content" data-act="open-link">열기</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="set-sec">
         <div class="set-cap">연결</div>
         <p class="set-desc">드라이브와 이어져 있는지 확인해요.</p>
         <div class="set-card">
@@ -4273,6 +4284,10 @@ function openSettings() {
       showDisconnected();
       toast('연결을 해제했어요.');
       closeSheet();
+    }
+    if (act === 'open-link') {
+      openLinkOpenSheet();
+      return;
     }
     if (act === 'clear-offline') {
       if (!confirm('오프라인 저장한 보이스를 모두 지울까요?')) return;
@@ -6139,18 +6154,30 @@ function openShareSheet(target) {
 }
 
 /* ─────────────────────────── 공유 링크 열기 ─────────────────────────── */
-function parseRoute() {
-  const raw = String(location.hash || '').replace(/^#\/?/, '');
+function parseRoute(input) {
+  let raw = '';
+  if (typeof input === 'string') {
+    const s = input.trim();
+    const m = s.match(/#\/?((?:track|series)\/[^\s]+)/i);
+    if (m) raw = m[1];
+    else if (/^(?:track|series)\//i.test(s)) raw = s;
+  } else {
+    raw = String(location.hash || '').replace(/^#\/?/, '');
+  }
   if (!raw) return null;
   const [path, query] = raw.split('?');
   const parts = path.split('/');
-  const kind = parts[0];
+  const kind = (parts[0] || '').toLowerCase();
   const q = new URLSearchParams(query || '');
   if (kind === 'track' && parts[1]) {
-    return { kind: 'track', id: decodeURIComponent(parts[1]), t: Number(q.get('t')) || 0 };
+    let id = parts[1];
+    try { id = decodeURIComponent(id); } catch {}
+    return { kind: 'track', id, t: Number(q.get('t')) || 0 };
   }
   if (kind === 'series' && parts[1]) {
-    return { kind: 'series', title: decodeURIComponent(parts[1]), liver: q.get('liver') || '' };
+    let title = parts[1];
+    try { title = decodeURIComponent(title); } catch {}
+    return { kind: 'series', title, liver: q.get('liver') || '' };
   }
   return null;
 }
@@ -6158,15 +6185,19 @@ function parseRoute() {
 let lastRoute = '';
 
 /** 공유 링크로 들어왔으면 그 보이스·시리즈를 바로 열어 준다 */
-function applyRoute() {
-  const r = parseRoute();
+function applyRoute(routeObj, opts) {
+  const r = routeObj || parseRoute();
   if (!r) return false;
   if (!state.files.length) return false;
+  const force = !!(opts && opts.force);
   const key = `${r.kind}|${r.kind === 'track' ? r.id : r.title}|${r.t || r.liver || ''}`;
-  if (key === lastRoute) return false;
+  if (!force && key === lastRoute) return false;
   if (r.kind === 'track') {
     const file = fileById(r.id);
-    if (!file) return false;
+    if (!file) {
+      if (force) toast('이 드라이브에서 해당 보이스를 찾지 못했어요.', { err: true });
+      return false;
+    }
     lastRoute = key;
     playFile(file, { startAt: r.t > 0 ? r.t : 0 });
     openNowPlaying();
@@ -6174,10 +6205,81 @@ function applyRoute() {
     return true;
   }
   const opened = openSharedSeries(r.title, r.liver);
-  if (opened) { lastRoute = key; return true; }
+  if (opened) {
+    lastRoute = key;
+    if (force) closeSheet();
+    return true;
+  }
   lastRoute = key;
   toast('공유된 시리즈를 찾지 못했어요.', { err: true });
   return false;
+}
+
+function openLinkOpenSheet() {
+  ui.sheet = 'open-link';
+  const body = openSheet('공유 링크 열기', `
+    <p class="note">카톡 등에서 복사한 <b>NIJI VOICE</b> 링크를 넣으면 다시 로그인하거나 목록을 새로 받지 않고 바로 열려요.</p>
+    <div class="field">
+      <label for="openLinkInput">공유 링크</label>
+      <input type="url" id="openLinkInput" placeholder="https://harumana.github.io/niji-voice/#/track/..." autocapitalize="off" autocomplete="off" spellcheck="false" />
+      <p class="hint">제목이랑 같이 복사된 글 전체를 그대로 붙여넣어도 링크만 골라내요.</p>
+    </div>
+    <button type="button" class="btn-primary" data-act="paste-open">복사한 링크 바로 열기</button>
+    <button type="button" class="btn-secondary" style="margin-top:8px" data-act="manual-open">입력한 링크 열기</button>
+  `);
+  const inp = body.querySelector('#openLinkInput');
+  const openRaw = (raw) => {
+    const r = parseRoute(raw);
+    if (!r) {
+      toast('NIJI VOICE 공유 링크를 찾지 못했어요. 주소에 #/track/ 또는 #/series/ 가 들어 있어야 해요.', { err: true });
+      inp?.focus();
+      return false;
+    }
+    if (!state.files.length) {
+      toast('목록을 먼저 불러온 뒤에 열 수 있어요.', { err: true });
+      return false;
+    }
+    return applyRoute(r, { force: true });
+  };
+  body.addEventListener('click', async (e) => {
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (!act) return;
+    if (act === 'manual-open') {
+      openRaw(inp?.value || '');
+      return;
+    }
+    if (act === 'paste-open') {
+      const typed = (inp?.value || '').trim();
+      if (typed && parseRoute(typed)) {
+        openRaw(typed);
+        return;
+      }
+      if (!navigator.clipboard?.readText) {
+        toast('위 칸을 길게 눌러 붙여넣은 뒤 열어 주세요.', { err: true });
+        inp?.focus();
+        return;
+      }
+      try {
+        const clip = await navigator.clipboard.readText();
+        if (!clip || !clip.trim()) {
+          toast('클립보드가 비어 있어요. 링크를 먼저 복사해 주세요.', { err: true });
+          inp?.focus();
+          return;
+        }
+        if (inp) inp.value = clip.trim();
+        openRaw(clip);
+      } catch {
+        toast('위 칸을 길게 눌러 붙여넣은 뒤 “입력한 링크 열기”를 눌러 주세요.', { err: true });
+        inp?.focus();
+      }
+    }
+  });
+  inp?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      openRaw(inp.value || '');
+    }
+  });
 }
 
 /** 공유 링크의 시리즈 — 라이버가 적혀 있으면 그 라이버부터 찾는다 */
@@ -6511,6 +6613,7 @@ async function refreshCurrentView() {
 
   $('#btnRefresh').addEventListener('click', refreshCurrentView);
 
+  $('#btnOpenLink')?.addEventListener('click', openLinkOpenSheet);
   $('#btnSettings').addEventListener('click', openSettings);  $('#btnNick').addEventListener('click', openNickname);
   $('#connState').addEventListener('click', () => {
     if (settings.clientId && !drive.connected) loadLive({ interactive: true }).catch(() => {});
