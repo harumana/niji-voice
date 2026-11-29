@@ -1994,6 +1994,31 @@ body.sheet-drag .scrollmark { opacity: 0 !important; }
   word-break: break-all;
   user-select: text; -webkit-user-select: text;
 }
+.np-share-pop {
+  position: fixed; inset: 0; z-index: 98;
+  background: rgba(17, 24, 39, .34);
+  backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px);
+  display: flex; align-items: flex-end; justify-content: center;
+}
+.np-share-pop[hidden] { display: none; }
+.np-share-card {
+  width: 100%; max-width: 520px;
+  background: var(--surface);
+  border-radius: 20px 20px 0 0;
+  padding: 16px 18px calc(18px + var(--safe-b));
+  box-shadow: 0 -10px 34px rgba(0, 0, 0, .14);
+  max-height: 82dvh; overflow-y: auto;
+}
+.np-share-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 10px;
+}
+.np-share-bar h3 { margin: 0; font-size: 16px; font-weight: 750; letter-spacing: -.02em; }
+.np-share-x {
+  width: 30px; height: 30px; border-radius: 999px;
+  display: grid; place-items: center;
+  background: var(--surface-2); color: var(--text-2); font-size: 16px;
+}
 
 /* 설정 화면 — 구역·카드·접기 */
 .sheet-body.is-setsheet { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
