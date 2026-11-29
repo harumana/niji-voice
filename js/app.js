@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 183;
+const APP_BUILD = 184;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -3867,13 +3867,16 @@ function setSeek(t, dur, apply) {
   const prog = $('#pProg');
   if (prog) prog.style.width = `${pct}%`;
   const el = $('#seek');
-  if (el) {
-    if (!dragging || apply) el.value = String(dur > 0 ? Math.round((t / dur) * 1000) : 0);
+  if (el && !dragging) {
+    el.value = String(dur > 0 ? Math.round((t / dur) * 1000) : 0);
+    el.style.setProperty('--pct', `${pct}%`);
+  } else if (el && apply) {
+    el.value = String(dur > 0 ? Math.round((t / dur) * 1000) : 0);
     el.style.setProperty('--pct', `${pct}%`);
   }
   const np = $('#npSeek');
-  if (np) {
-    if (!dragging || apply) np.value = String(dur > 0 ? Math.round((t / dur) * 1000) : 0);
+  if (np && (!dragging || apply)) {
+    np.value = String(dur > 0 ? Math.round((t / dur) * 1000) : 0);
     np.style.setProperty('--pct', `${pct}%`);
   }
 }
@@ -5128,7 +5131,7 @@ function bindNowDismiss(npEl, body) {
   if (!npEl || !sheet || !overlay) return;
 
   const scrollHostOf = (el) => (el && el.closest ? el.closest('#npMemoList, .lyrics') : null);
-  const isBlocked = (el) => !!(el && el.closest && el.closest('#npSeek, .np-drag, .np-seg, input, textarea, select, .sheet-x, .coverview'));
+  const isBlocked = (el) => !!(el && el.closest && el.closest('#npSeek, .np-seekwrap, .np-drag, .np-seg, input, textarea, select, .sheet-x, .coverview'));
 
   let st = null;
   let dy = 0;
@@ -5412,16 +5415,64 @@ function openNowPlaying() {
 
   const npSeek = $('#npSeek');
   if (npSeek) {
-    npSeek.addEventListener('input', () => {
+    const durOf = () => player.audio.duration || currentParsed(file).duration || shared?.data?.durations?.[file.id] || 0;
+    const applyRatio = (clientX) => {
+      const rect = npSeek.getBoundingClientRect();
+      if (!rect.width) return 0;
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const pct = ratio * 100;
+      npSeek.value = String(Math.round(ratio * 1000));
+      npSeek.style.setProperty('--pct', `${pct}%`);
+      const dur = durOf();
+      if (dur) {
+        const curT = ratio * dur;
+        const curEl = $('#npCur');
+        const durEl = $('#npDur');
+        if (curEl) curEl.textContent = fmtTime(curT);
+        if (durEl) durEl.textContent = '-' + fmtTime(Math.max(0, dur - curT));
+      }
+      return ratio;
+    };
+
+    let touchSeek = false;
+    npSeek.addEventListener('pointerdown', (e) => {
+      touchSeek = true;
       dragging = true;
-      const dur = player.audio.duration || 0;
+      try { npSeek.setPointerCapture(e.pointerId); } catch {}
+      applyRatio(e.clientX);
+    });
+    npSeek.addEventListener('pointermove', (e) => {
+      if (!touchSeek) return;
+      applyRatio(e.clientX);
+    });
+    const finishPointer = (e, commit) => {
+      if (!touchSeek) return;
+      touchSeek = false;
+      const ratio = commit ? applyRatio(e.clientX) : (Number(npSeek.value) / 1000);
+      const dur = durOf();
+      if (commit && dur) player.seek(ratio * dur);
+      dragging = false;
+    };
+    npSeek.addEventListener('pointerup', (e) => finishPointer(e, true));
+    npSeek.addEventListener('pointercancel', (e) => finishPointer(e, false));
+
+    npSeek.addEventListener('input', () => {
+      if (touchSeek) return;
+      dragging = true;
+      const dur = durOf();
       const pct = Number(npSeek.value) / 10;
       npSeek.style.setProperty('--pct', `${pct}%`);
       const curEl = $('#npCur');
-      if (curEl && dur) curEl.textContent = fmtTime((Number(npSeek.value) / 1000) * dur);
+      const durEl = $('#npDur');
+      if (dur) {
+        const curT = (Number(npSeek.value) / 1000) * dur;
+        if (curEl) curEl.textContent = fmtTime(curT);
+        if (durEl) durEl.textContent = '-' + fmtTime(Math.max(0, dur - curT));
+      }
     });
     npSeek.addEventListener('change', () => {
-      const dur = player.audio.duration || 0;
+      if (touchSeek) return;
+      const dur = durOf();
       if (dur) player.seek((Number(npSeek.value) / 1000) * dur);
       dragging = false;
     });
@@ -5754,14 +5805,14 @@ function updateNowSheet(st) {
   const dur = st.duration || p.duration || shared?.data?.durations?.[cur.id] || 0;
   const pct = dur > 0 ? Math.min(100, (st.currentTime / dur) * 100) : 0;
   const seek = $('#npSeek');
-  if (seek) {
-    if (!dragging) seek.value = String(dur > 0 ? Math.round((st.currentTime / dur) * 1000) : 0);
+  if (seek && !dragging) {
+    seek.value = String(dur > 0 ? Math.round((st.currentTime / dur) * 1000) : 0);
     seek.style.setProperty('--pct', `${pct}%`);
   }
   const curEl = $('#npCur');
-  if (curEl) curEl.textContent = fmtTime(st.currentTime);
+  if (curEl && !dragging) curEl.textContent = fmtTime(st.currentTime);
   const durEl = $('#npDur');
-  if (durEl) durEl.textContent = dur ? '-' + fmtTime(Math.max(0, dur - st.currentTime)) : '-00:00';
+  if (durEl && !dragging) durEl.textContent = dur ? '-' + fmtTime(Math.max(0, dur - st.currentTime)) : '-00:00';
   const playUse = $('#npPlay use');
   if (playUse) playUse.setAttribute('href', st.isPlaying ? '#i-pause' : '#i-play');
   const sh = $('#npShuffle');
