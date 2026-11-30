@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 189;
+const APP_BUILD = 190;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -1115,11 +1115,17 @@ async function syncIncrementally() {
   const saved = loadChangeState();
   if (!saved?.token) return { ok: false, reason: 'no-token' };
   if (!state.folders.length && !state.files.some((f) => !f.offline)) return { ok: false, reason: 'no-tree' };
+  let driveId = saved.driveId || '';
+  if (!driveId) {
+    try { driveId = await resolveDriveId(settings.rootId); } catch {}
+    // 공유 드라이브 id 없이 잡힌 토큰은 개인 드라이브 변경분만 주므로 1회 다시 잡는다
+    if (driveId) return { ok: false, reason: 'missing-drive-id' };
+  }
   try {
-    const { changes, startPageToken } = await drive.listChanges(saved.token, saved.driveId || '');
+    const { changes, startPageToken } = await drive.listChanges(saved.token, driveId);
     if (!changes?.length) {
       // 바뀐 게 없으면 목록은 그대로 두고 토큰만 앞으로 간다
-      saveChangeState(startPageToken || saved.token, saved.driveId || '');
+      saveChangeState(startPageToken || saved.token, driveId);
       lastSyncInfo = { at: Date.now(), mode: 'changes', added: 0, updated: 0, removed: 0, invalidated: 0, error: '' };
       window.__nijiSync = lastSyncInfo;
       return { ok: true, added: 0, updated: 0, removed: 0, changed: 0, invalidated: 0, total: 0 };
@@ -1129,7 +1135,7 @@ async function syncIncrementally() {
       // 폴더가 많이 옮겨졌다 — 토큰은 그대로 두고 전체 스캔으로 넘긴다
       return { ok: false, reason: 'many-folders' };
     }
-    saveChangeState(startPageToken || saved.token, saved.driveId || driveIdInTree({ files: state.files, folders: state.folders }));
+    saveChangeState(startPageToken || saved.token, driveId || driveIdInTree({ files: state.files, folders: state.folders }));
     return { ok: true, ...stat };
   } catch (e) {
     if (e instanceof NeedsAuth) throw e;
@@ -1146,11 +1152,9 @@ async function syncIncrementally() {
  * 목록을 최신으로 맞춘다 — 토큰이 있으면 바뀐 것만, 아니면 전체 스캔.
  * 전체 스캔에서도 modifiedTime이 달라진 파일은 자막 캐시를 비운다.
  */
-async function loadTree({ onProgress, forceFull = false } = {}) {
-  if (!forceFull) {
-    const inc = await syncIncrementally();
-    if (inc.ok) return { mode: 'changes', ...inc };
-  }
+async function loadTree({ onProgress } = {}) {
+  const inc = await syncIncrementally();
+  if (inc.ok) return { mode: 'changes', ...inc };
 
   const started = await beginFullScan();
   const prev = new Map(state.files.filter((f) => !f.offline).map((f) => [f.id, f]));
@@ -6600,6 +6604,73 @@ async function refreshMetaOnly() {
   } catch {}
 }
 
+/** changes.list가 놓친 새 파일이 통합 목차에 있으면 그 파일·폴더만 빠르게 받아온다 */
+async function pullMissingFromIndex() {
+  try {
+    const rootId = settings.rootId;
+    if (!rootId) return 0;
+    const found = await drive.findChildByName(rootId, INDEX_NAME);
+    if (!found) return 0;
+    const idx = JSON.parse(await drive.getText(found.id));
+    if (!Array.isArray(idx?.items)) return 0;
+    const folderMap = new Map(state.folders.map((f) => [f.id, f]));
+    const fileMap = new Map(state.files.filter((f) => !f.offline).map((f) => [f.id, f]));
+    const missing = idx.items.filter((it) => it?.fileId && !fileMap.has(it.fileId));
+    if (!missing.length || missing.length > 40) return 0;
+    let added = 0;
+    const touchedFolders = new Set();
+    const ensureFolderChain = async (fid) => {
+      const chain = [];
+      let cur = fid;
+      for (let g = 0; g < 8 && cur && cur !== rootId && !folderMap.has(cur); g += 1) {
+        const meta = await drive.getFileMeta(cur, 'id,name,parents,driveId');
+        if (!meta?.id) break;
+        const pid = Array.isArray(meta.parents) && meta.parents[0] ? meta.parents[0] : '';
+        chain.push({ id: meta.id, name: meta.name || '', parentId: pid, driveId: meta.driveId || null });
+        cur = pid;
+      }
+      for (const f of chain) folderMap.set(f.id, f);
+    };
+    for (const it of missing) {
+      try {
+        const f = await drive.getFileMeta(it.fileId, 'id,name,mimeType,size,createdTime,modifiedTime,parents,driveId,thumbnailLink');
+        if (!f?.id || !isAudio(f)) continue;
+        const pid = Array.isArray(f.parents) && f.parents[0] ? f.parents[0] : '';
+        if (!pid) continue;
+        await ensureFolderChain(pid);
+        fileMap.set(f.id, {
+          id: f.id, name: f.name || '', size: Number(f.size || 0),
+          createdTime: f.createdTime || '', modifiedTime: f.modifiedTime || '',
+          parentId: pid, driveId: f.driveId || null, folderCover: null, folderCoverId: null,
+        });
+        touchedFolders.add(pid);
+        added += 1;
+      } catch {}
+    }
+    if (!added) return 0;
+    for (const fid of touchedFolders) {
+      try {
+        const kids = await drive.listChildren(fid);
+        const img = kids.find((k) => isImage(k));
+        if (img) {
+          rememberFolderCover(fid, img.id);
+          for (const f of fileMap.values()) {
+            if (f.parentId === fid) { f.folderCoverId = img.id; if (img.thumbnailLink) f.folderCover = coverUrlOf(img); }
+          }
+        }
+      } catch {}
+    }
+    const tree = {
+      root: { id: rootId, name: 'NIJI VOICE', parentId: null, driveId: driveIdInTree({ folders: [...folderMap.values()], files: [...fileMap.values()] }) },
+      folders: [...folderMap.values()],
+      files: [...fileMap.values()],
+    };
+    enrich(tree);
+    saveTreeCache(tree);
+    return added;
+  } catch { return 0; }
+}
+
 async function refresh(manual = false) {
   state.loading = true;
   renderHeader();
@@ -6612,9 +6683,12 @@ async function refresh(manual = false) {
   }
   try {
     const result = await loadTree({
-      forceFull: manual,
       onProgress: ({ done }) => setConnText(`불러오는 중… (${done})`),
     });
+    let extraAdded = 0;
+    if (manual && result.mode === 'changes' && !result.changed) {
+      extraAdded = await pullMissingFromIndex();
+    }
     await shared.load();
     syncProfileFromGoogle();
     try { await priv.load(); } catch {}
@@ -6627,7 +6701,7 @@ async function refresh(manual = false) {
     await mergeOfflineIntoLibrary();
     renderAll();
     if (manual) {
-      const n = result.changed || 0;
+      const n = (result.changed || 0) + extraAdded;
       toast(result.mode === 'changes' && !n ? '바뀐 파일이 없어요' : '새로고침 완료');
     }
   } catch (e) {
