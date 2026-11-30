@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 192;
+const APP_BUILD = 193;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -6468,7 +6468,7 @@ function bindEvents() {
   });
 
 async function refreshCurrentView() {
-  if (state.loading) return;
+  if (state.loading) { toast('이미 불러오는 중이에요'); return; }
   if (!drive.connected) { await loadLive({ interactive: true }); return; }
   if (state.view === 'notes') {
     const rb = $('#btnRefresh');
@@ -6702,7 +6702,7 @@ async function refresh(manual = false) {
     renderAll();
     if (manual) {
       const n = (result.changed || 0) + extraAdded;
-      toast(result.mode === 'changes' && !n ? '바뀐 파일이 없어요' : '새로고침 완료');
+      toast(result.mode === 'changes' && !n ? `바뀐 파일이 없어요 (${state.files.length}개)` : `새로고침 완료 · ${state.files.length}개`);
     }
   } catch (e) {
     if (e instanceof NeedsAuth) {
