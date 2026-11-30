@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 191;
+const APP_BUILD = 192;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -7261,7 +7261,17 @@ async function boot() {
   }
 
   if ('serviceWorker' in navigator) {
-    const registerSw = () => { navigator.serviceWorker.register('./sw.js').catch(() => {}); };
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (reloading) return;
+      reloading = true;
+      window.location.reload();
+    });
+    const registerSw = () => {
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+        .then((reg) => reg.update().catch(() => {}))
+        .catch(() => {});
+    };
     if (document.readyState === 'complete') registerSw();
     else window.addEventListener('load', registerSw, { once: true });
   }
