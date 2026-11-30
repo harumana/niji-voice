@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 187;
+const APP_BUILD = 188;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -6717,6 +6717,8 @@ function bindPullToRefresh() {
   const cancel = () => {
     tracking = false;
     if (!pulling) return;
+    // iOS 사파리가 바운스 스크롤로 넘기며 touchcancel을 쏘더라도 이미 기준치까지 당겼으면 새로고침을 실행한다
+    if (dist >= TH && !busy) { finish(); return; }
     pulling = false;
     reset();
   };
@@ -6725,13 +6727,13 @@ function bindPullToRefresh() {
   sc.addEventListener('touchmove', move, { passive: false });
   sc.addEventListener('touchend', finish, { passive: true });
   sc.addEventListener('touchcancel', cancel, { passive: true });
-  // 상단 로고·아이콘 줄에서 당겨도 되게 (손이 닿기 쉬운 자리)
-  const hdr = document.querySelector('.hdr');
-  if (hdr) {
-    hdr.addEventListener('touchstart', begin, { passive: true });
-    hdr.addEventListener('touchmove', move, { passive: false });
-    hdr.addEventListener('touchend', finish, { passive: true });
-    hdr.addEventListener('touchcancel', cancel, { passive: true });
+  // 상단 로고·아이콘 줄 및 탭·도구 줄에서 당겨도 되게 (손이 닿기 쉬운 자리)
+  for (const el of [document.querySelector('.hdr'), document.querySelector('.topzone')]) {
+    if (!el) continue;
+    el.addEventListener('touchstart', begin, { passive: true });
+    el.addEventListener('touchmove', move, { passive: false });
+    el.addEventListener('touchend', finish, { passive: true });
+    el.addEventListener('touchcancel', cancel, { passive: true });
   }
   // 손가락이 스크롤 영역 밖에서 떨어지거나 취소돼도 멈춘 채로 남지 않게
   window.addEventListener('touchend', finish, { passive: true });

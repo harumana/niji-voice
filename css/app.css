@@ -159,7 +159,7 @@ input, textarea, select { font: inherit; color: inherit; letter-spacing: inherit
   overflow-x: hidden;          /* 세로 스크롤바만 보이게 — 가로 막대는 만들지 않는다 */
   -webkit-overflow-scrolling: touch;
   padding-bottom: calc(124px + var(--safe-b));
-  overscroll-behavior-y: contain;
+  overscroll-behavior-y: none;
 }
 
 /* ───────── 세로 스크롤바 ─────────
