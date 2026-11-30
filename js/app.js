@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 188;
+const APP_BUILD = 189;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -1146,9 +1146,11 @@ async function syncIncrementally() {
  * 목록을 최신으로 맞춘다 — 토큰이 있으면 바뀐 것만, 아니면 전체 스캔.
  * 전체 스캔에서도 modifiedTime이 달라진 파일은 자막 캐시를 비운다.
  */
-async function loadTree({ onProgress } = {}) {
-  const inc = await syncIncrementally();
-  if (inc.ok) return { mode: 'changes', ...inc };
+async function loadTree({ onProgress, forceFull = false } = {}) {
+  if (!forceFull) {
+    const inc = await syncIncrementally();
+    if (inc.ok) return { mode: 'changes', ...inc };
+  }
 
   const started = await beginFullScan();
   const prev = new Map(state.files.filter((f) => !f.offline).map((f) => [f.id, f]));
@@ -6610,6 +6612,7 @@ async function refresh(manual = false) {
   }
   try {
     const result = await loadTree({
+      forceFull: manual,
       onProgress: ({ done }) => setConnText(`불러오는 중… (${done})`),
     });
     await shared.load();
