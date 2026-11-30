@@ -1018,9 +1018,10 @@ export class PrivateNotes {
     };
   }
 
-  setPersonal({ favorites, playlists, positions, playHistory, resumePlayback } = {}) {
+  setPersonal({ favorites, favLivers, playlists, positions, playHistory, resumePlayback } = {}) {
     const favs = {};
     for (const [k, v] of Object.entries(favorites || {})) if (v) favs[String(k)] = true;
+    const livers = [...new Set((favLivers || []).filter(Boolean).map(String))];
     const lists = (playlists || []).map((p) => ({
       id: String(p.id),
       name: String(p.name || '재생목록').slice(0, 40),
@@ -1040,6 +1041,7 @@ export class PrivateNotes {
     }
     return this.commit((d) => {
       d.favorites = favs;
+      d.favLivers = livers;
       d.playlists = lists;
       d.positions = pos;
       d.playHistory = hist;
