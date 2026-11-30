@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 190;
+const APP_BUILD = 191;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -6607,7 +6607,7 @@ async function refreshMetaOnly() {
 /** changes.list가 놓친 새 파일이 통합 목차에 있으면 그 파일·폴더만 빠르게 받아온다 */
 async function pullMissingFromIndex() {
   try {
-    const rootId = settings.rootId;
+    const rootId = state.rootId || settings.rootId;
     if (!rootId) return 0;
     const found = await drive.findChildByName(rootId, INDEX_NAME);
     if (!found) return 0;
@@ -6686,7 +6686,7 @@ async function refresh(manual = false) {
       onProgress: ({ done }) => setConnText(`불러오는 중… (${done})`),
     });
     let extraAdded = 0;
-    if (manual && result.mode === 'changes' && !result.changed) {
+    if (manual) {
       extraAdded = await pullMissingFromIndex();
     }
     await shared.load();
