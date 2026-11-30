@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 193;
+const APP_BUILD = 194;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -7177,6 +7177,16 @@ function onSelAction(e) {
     return;
   }
   if (!ids.length) return;
+  if (act === 'play') {
+    const files = ids.map(fileById).filter(Boolean);
+    if (!files.length) return;
+    player.playFiles(files, 0);
+    state.selectMode = false;
+    state.selected.clear();
+    renderControlbar(); renderSelectionBar(); renderList();
+    toast(`${files.length}개를 재생해요`);
+    return;
+  }
   if (act === 'offline') {
     offlineMany(ids.map(fileById).filter(Boolean));
     state.selectMode = false;

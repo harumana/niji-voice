@@ -550,6 +550,7 @@ body.selmode .btn-playall { opacity: 0; pointer-events: none; }
   background: rgba(255, 255, 255, .14); color: #fff;
   font-size: 12px; font-weight: 600;
 }
+.selacts button.primary { background: #fff; color: var(--ink); font-weight: 700; }
 .selacts button.ghost { background: transparent; color: rgba(255, 255, 255, .62); }
 .selacts button.danger { background: rgba(255, 255, 255, .22); }
 .selacts button[hidden] { display: none; }
