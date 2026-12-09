@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 194;
+const APP_BUILD = 195;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -1396,9 +1396,15 @@ function renderTabs() {
   for (const b of $$('#viewTabs .tab')) {
     const on = b.dataset.view === state.view;
     b.classList.toggle('is-on', on);
+    if (on) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
     if (b.dataset.view === 'notes') {
       const n = totalNewNotes();
-      b.textContent = n ? `메모 ${n}` : '메모';
+      const badge = $('.tab-badge', b);
+      if (badge) {
+        badge.hidden = !n;
+        badge.textContent = n > 99 ? '99+' : String(n || '');
+      }
       b.classList.toggle('has-new', n > 0);
     }
   }
@@ -3779,10 +3785,28 @@ function resumeLabelOf(info) {
 
 const uiLast = { id: null, title: '', sub: '', thumb: '', flags: '', playKey: '', npArt: '' };
 
+/* 미니 플레이어가 실제로 차지하는 높이를 --player-h에 넣는다.
+   목록 아래 여백·선택 바·토스트가 이 값만큼 비켜 서서 서로 가리지 않는다. */
+let playerSpaceRaf = 0;
+let playerSpaceH = -1;
+function syncPlayerSpace() {
+  if (playerSpaceRaf) return;
+  playerSpaceRaf = requestAnimationFrame(() => {
+    playerSpaceRaf = 0;
+    const bar = $('#playerBar');
+    const empty = !bar || bar.classList.contains('is-empty');
+    const h = empty ? 0 : Math.round(bar.getBoundingClientRect().height) + 8;
+    if (h === playerSpaceH) return;
+    playerSpaceH = h;
+    document.documentElement.style.setProperty('--player-h', `${h}px`);
+  });
+}
+
 function updatePlayerUI(st) {
   const bar = $('#playerBar');
   const cur = st.current;
   if (bar) bar.classList.toggle('is-empty', !cur);
+  syncPlayerSpace();
 
   if (!cur) {
     if (uiLast.id !== null) {
@@ -4105,6 +4129,17 @@ function openSettings() {
       </section>
 
       <section class="set-sec">
+        <div class="set-cap">내 정보</div>
+        <p class="set-desc">메모와 답글에 표시되는 이름이에요.</p>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-l"><b>닉네임</b><span>${esc(personal.nickname || '게스트')}${currentUserEmail() ? ` · ${esc(currentUserEmail())}` : ''}</span></div>
+            <button class="mini" data-act="nick">변경</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="set-sec">
         <div class="set-cap">목록·재생</div>
         <p class="set-desc">앱을 열 때 목록을 어떻게 가져올지 정해요.</p>
         <div class="set-card">
@@ -4258,6 +4293,7 @@ function openSettings() {
     if (!b) return;
     const act = b.dataset.act;
     if (act === 'connect') connectFromUI();
+    if (act === 'nick') { openNickname(); return; }
     if (act === 'save-settings') saveSettingsFromUI();
     if (act === 'detect') detectFolder();
     if (act === 'disconnect') {
@@ -6492,7 +6528,9 @@ async function refreshCurrentView() {
 
   $('#btnRefresh').addEventListener('click', refreshCurrentView);
 
-  $('#btnSettings').addEventListener('click', openSettings);  $('#btnNick').addEventListener('click', openNickname);
+  $('#btnSettings').addEventListener('click', openSettings);
+  window.addEventListener('resize', syncPlayerSpace);
+  window.addEventListener('orientationchange', () => setTimeout(syncPlayerSpace, 250));
   $('#connState').addEventListener('click', () => {
     if (settings.clientId && !drive.connected) loadLive({ interactive: true }).catch(() => {});
     else openSettings();

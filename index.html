@@ -19,7 +19,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'" />
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" media="print" onload="this.media='all'" />
-<link rel="stylesheet" href="css/app.css?v=194" />
+<link rel="stylesheet" href="css/app.css?v=195" />
 </head>
 <body>
 
@@ -59,6 +59,8 @@
   <symbol id="i-fwd10" viewBox="0 0 24 24"><path d="M12.1 4.7a7.3 7.3 0 1 1-7.3 7.3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M12.1 1.7v6l-4.6-3 4.6-3Z" fill="currentColor"/><text x="12" y="14.4" text-anchor="middle" font-size="7.2" font-weight="700" letter-spacing="-0.3" fill="currentColor">10</text></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
   <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15.2V3.8m0 0L8.3 7.5M12 3.8l3.7 3.7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.4 12.6v6a1.6 1.6 0 0 0 1.6 1.6h10a1.6 1.6 0 0 0 1.6-1.6v-6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <!-- 보관함(하단 탭) — 뚜껑이 있는 상자 라인 아이콘 -->
+  <symbol id="i-archive" viewBox="0 0 24 24"><path d="M4.3 9.1h15.4M5.6 9.1v8.6a1.7 1.7 0 0 0 1.7 1.7h9.4a1.7 1.7 0 0 0 1.7-1.7V9.1" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.3 5.9h15.4a1 1 0 0 1 1 1v1.2a1 1 0 0 1-1 1H4.3a1 1 0 0 1-1-1V6.9a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round"/><path d="M10.1 12.7h3.8" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/></symbol>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10.2 13.8a3.9 3.9 0 0 0 5.6 0l3-3a3.9 3.9 0 0 0-5.5-5.5l-1.6 1.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M13.8 10.2a3.9 3.9 0 0 0-5.6 0l-3 3a3.9 3.9 0 0 0 5.5 5.5l1.6-1.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
 </svg>
 
@@ -72,9 +74,6 @@
       <div class="hdr-actions">
         <button class="btn-icon" id="btnSearch" type="button" aria-label="검색">
           <svg><use href="#i-search"/></svg>
-        </button>
-        <button class="nick" id="btnNick" type="button" title="닉네임 변경">
-          <span id="nickLabel">게스트</span>
         </button>
         <button class="btn-icon" id="btnRefresh" type="button" aria-label="새로고침">
           <svg><use href="#i-refresh"/></svg>
@@ -95,14 +94,6 @@
   </header>
 
   <div class="topzone">
-    <nav class="tabs" id="viewTabs" aria-label="보기">
-      <button class="tab is-on" data-view="all" type="button">전체</button>
-      <button class="tab" data-view="folders" type="button">모아보기</button>
-      <button class="tab" data-view="playlists" type="button">보관함</button>
-      <button class="tab" data-view="notes" type="button">메모</button>
-      <button class="tab" data-view="lyrics" type="button">자막</button>
-    </nav>
-
     <div class="controlbar">
       <div class="cbar-axis" id="axisSlot"></div>
       <div class="cbar-tools">
@@ -123,6 +114,30 @@
     <main class="list" id="listArea"></main>
     <div class="listfoot" id="listFoot"></div>
   </div>
+
+  <!-- 하단 고정 탭 바 — 5개 탭은 모두 여기로 내려왔다 -->
+  <nav class="tabbar" id="viewTabs" aria-label="보기">
+    <button class="tab is-on" data-view="all" type="button" aria-current="page">
+      <span class="tab-ico"><svg><use href="#i-list"/></svg></span>
+      <span class="tab-label">전체</span>
+    </button>
+    <button class="tab" data-view="folders" type="button">
+      <span class="tab-ico"><svg><use href="#i-grid"/></svg></span>
+      <span class="tab-label">모아보기</span>
+    </button>
+    <button class="tab" data-view="playlists" type="button">
+      <span class="tab-ico"><svg><use href="#i-archive"/></svg></span>
+      <span class="tab-label">보관함</span>
+    </button>
+    <button class="tab" data-view="notes" type="button">
+      <span class="tab-ico"><svg><use href="#i-memo"/></svg><span class="tab-badge" hidden>0</span></span>
+      <span class="tab-label">메모</span>
+    </button>
+    <button class="tab" data-view="lyrics" type="button">
+      <span class="tab-ico"><svg><use href="#i-lyrics"/></svg></span>
+      <span class="tab-label">자막</span>
+    </button>
+  </nav>
 </div>
 
 <div class="selbar" id="selBar" hidden>
@@ -141,7 +156,7 @@
   </div>
 </div>
 
-<div class="player" id="playerBar">
+<div class="player is-empty" id="playerBar">
   <div class="pprog"><i id="pProg"></i></div>
   <div class="pflags" id="pFlags"></div>
   <div class="prow">
@@ -216,6 +231,6 @@
     }
   })();
 </script>
-<script type="module" src="js/app.js?v=194"></script>
+<script type="module" src="js/app.js?v=195"></script>
 </body>
 </html>
