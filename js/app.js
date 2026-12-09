@@ -2816,12 +2816,22 @@ function renderThemeDetail(tag) {
   const liverCount = new Set(files.flatMap((f) => liversOf(f))).size;
   const compact = state.themeCompact !== false;
   const playBtn = (liver) => `<button type="button" class="ttrk-play" data-act="theme-liver-play" data-liver="${esc(liver)}" aria-label="${esc(shortLiver(liver))} 전체 재생" title="이 라이버 트랙 전부 이어 듣기"><svg><use href="#i-play"/></svg></button>`;
-  const cells = [...byLiver.entries()].map(([liver, list]) => `
+  const sortTrackList = (list) => list.slice().sort((a, b) => {
+    const na = Number(trackNoFor(a) || 999), nb = Number(trackNoFor(b) || 999);
+    if (na !== nb) return na - nb;
+    const ra = trackVariantRank(a), rb = trackVariantRank(b);
+    if (ra !== rb) return ra - rb;
+    return displayName(a.name || '').localeCompare(displayName(b.name || ''), 'ko', { numeric: true });
+  });
+  const cells = [...byLiver.entries()].map(([liver, rawList]) => {
+    const list = sortTrackList(rawList);
+    return `
     <div class="tcell">
       <div class="tcell-name">${playBtn(liver)}<span class="tn">${esc(shortLiver(liver))}</span><span class="tc">${list.length}</span></div>
       <div class="tcell-tracks">${list.map((f) => `
         <button type="button" class="ttrk ${player?.current?.id === f.id ? 'is-on' : ''}" data-act="theme-track" data-id="${esc(f.id)}" title="${esc(displayTitleOf(f, { short: true }))}" aria-label="${esc(liver)} ${esc(trackNoFor(f))}">${esc(trackNoFor(f))}</button>`).join('')}</div>
-    </div>`).join('');
+    </div>`;
+  }).join('');
   const blocks = [...byLiver.entries()].map(([liver, list]) => `
     <h3 class="col-liver">${playBtn(liver)}<span class="tn">${esc(liver)}</span><span class="tc">${list.length}</span></h3>
     <div class="sd-tracks">${list.map((f) => cardHTML(f)).join('')}</div>`).join('');
