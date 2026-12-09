@@ -148,6 +148,9 @@ function displayTitleOf(f, { short = false } = {}) {
 function trackNoOf(f) {
   if (!f) return '';
   const p = parsedCache.get(f.id);
+  const trkRaw = String(p?.track || f.track || '').trim();
+  const trkM = trkRaw.match(/^(\d{1,3})(?:\/\d+)?$/);
+  if (trkM) return trkM[1].padStart(2, '0');
   const sources = [displayName(f.name || ''), (p?.title || '').trim()];
   for (const src of sources) {
     const m = String(src || '').match(/^\s*(?:track\s*\.?\s*)?(\d{1,3})(?![\d])\s*(?:[_\-.\s)\]])/i);
@@ -156,6 +159,13 @@ function trackNoOf(f) {
   const m2 = String(sources[0] || '').match(/(?:track|tr|no)\.?\s*(\d{1,3})/i);
   if (m2) return m2[1].padStart(2, '0');
   return '';
+}
+
+function trackVariantRank(f) {
+  const s = `${f?.name || ''} ${parsedCache.get(f?.id)?.title || ''}`;
+  if (/another/i.test(s)) return 3;
+  if (/(?:^|[\s_\-(])EX(?:$|[\s_\-)])/i.test(s)) return 2;
+  return 1;
 }
 
 /** 시리즈 안에서의 순번까지 붙인 목록 — 전체 리스트에서 몇 번째인지 알 수 있게 */
@@ -168,7 +178,14 @@ function withTrackNos(files) {
   }
   const out = new Map();
   for (const list of groups.values()) {
-    list.forEach((f, i) => {
+    const ordered = list.slice().sort((a, b) => {
+      const na = trackNoOf(a), nb = trackNoOf(b);
+      if (na && nb && na !== nb) return Number(na) - Number(nb);
+      const ra = trackVariantRank(a), rb = trackVariantRank(b);
+      if (ra !== rb) return ra - rb;
+      return displayName(a.name || '').localeCompare(displayName(b.name || ''), 'ko', { numeric: true });
+    });
+    ordered.forEach((f, i) => {
       const own = trackNoOf(f);
       out.set(f.id, own || String(i + 1).padStart(2, '0'));
     });
@@ -3608,15 +3625,11 @@ async function resolveTrack(file) {
     return { url: URL.createObjectURL(saved.blob), parsed: parsed || {} };
   }
 
-  const t = toastProgress(`불러오는 중…`);
-  activeProgressToast = t;
   try {
-    const buf = await drive.download(file.id, { onProgress: t.update, signal: ac.signal });
+    const buf = await drive.download(file.id, { signal: ac.signal });
     const blob = new Blob([buf], { type: 'audio/mpeg' });
     return { url: URL.createObjectURL(blob), parsed: parsed || {} };
   } finally {
-    t.done();
-    if (activeProgressToast === t) activeProgressToast = null;
     if (activeResolveAbort === ac) activeResolveAbort = null;
   }
 }
