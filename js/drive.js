@@ -418,14 +418,31 @@ export class Drive {
     if (!onProgress || !res.body || !total) return res.arrayBuffer();
 
     const reader = res.body.getReader();
+    const onAbort = () => { try { reader.cancel(); } catch {} };
+    if (signal) {
+      if (signal.aborted) { onAbort(); throw new DOMException('Aborted', 'AbortError'); }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
     const chunks = [];
     let received = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      received += value.length;
-      onProgress({ received, total });
+    try {
+      for (;;) {
+        let timer;
+        const readPromise = reader.read();
+        const timeoutPromise = new Promise((_, rej) => {
+          timer = setTimeout(() => {
+            try { reader.cancel(); } catch {}
+            rej(new Error('다운로드 응답이 지연되고 있어요. 다시 눌러 주세요.'));
+          }, 25000);
+        });
+        const { done, value } = await Promise.race([readPromise, timeoutPromise]).finally(() => clearTimeout(timer));
+        if (done) break;
+        chunks.push(value);
+        received += value.length;
+        onProgress({ received, total });
+      }
+    } finally {
+      if (signal) signal.removeEventListener('abort', onAbort);
     }
     const out = new Uint8Array(received);
     let off = 0;

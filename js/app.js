@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 195;
+const APP_BUILD = 196;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -3587,30 +3587,45 @@ async function invalidateParsed(ids) {
   return n;
 }
 
+let activeResolveAbort = null;
+let activeProgressToast = null;
+
 async function resolveTrack(file) {
+  if (activeResolveAbort) { try { activeResolveAbort.abort(); } catch {} activeResolveAbort = null; }
+  if (activeProgressToast) { try { activeProgressToast.done(); } catch {} activeProgressToast = null; }
+
+  const ac = new AbortController();
+  activeResolveAbort = ac;
+
   const saved = await db.get('audio', file.id).catch(() => null);
   const parsed = await loadParsed(file, { network: !saved }).catch(() => null);
+  if (ac.signal.aborted) {
+    const err = new Error('취소됨'); err.name = 'AbortError'; throw err;
+  }
 
   if (saved?.blob) {
+    if (activeResolveAbort === ac) activeResolveAbort = null;
     return { url: URL.createObjectURL(saved.blob), parsed: parsed || {} };
   }
 
   const t = toastProgress(`불러오는 중…`);
+  activeProgressToast = t;
   try {
-    const buf = await drive.download(file.id, { onProgress: t.update });
-    t.done();
+    const buf = await drive.download(file.id, { onProgress: t.update, signal: ac.signal });
     const blob = new Blob([buf], { type: 'audio/mpeg' });
     return { url: URL.createObjectURL(blob), parsed: parsed || {} };
-  } catch (e) {
+  } finally {
     t.done();
-    throw e;
+    if (activeProgressToast === t) activeProgressToast = null;
+    if (activeResolveAbort === ac) activeResolveAbort = null;
   }
 }
 
 function toastProgress(label) {
   const host = $('#toasts');
+  host.querySelectorAll('.toast-progress').forEach((old) => old.remove());
   const el = document.createElement('div');
-  el.className = 'toast';
+  el.className = 'toast toast-progress';
   el.textContent = `${label} 0%`;
   host.appendChild(el);
   let finished = false;
@@ -3621,6 +3636,7 @@ function toastProgress(label) {
       el.textContent = `${label} ${pct}%`;
     },
     done: () => {
+      if (finished) return;
       finished = true;
       el.remove();
     },
