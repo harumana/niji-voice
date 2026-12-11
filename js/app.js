@@ -3259,9 +3259,6 @@ function memoRepliesHTML(n, { own = false } = {}) {
   return `
     <div class="memo-replies">
       ${replies.map(row).join('')}
-      <button type="button" class="memo-reply-open" data-act="memo-reply-open" data-note="${esc(n.id)}">
-        답글${replies.length ? ` ${replies.length}` : ''}
-      </button>
       <div class="memo-reply-form" hidden>
         <input type="text" maxlength="200" placeholder="답글을 남겨 보세요" data-reply-input="${esc(n.id)}" />
         <button type="button" class="send" data-act="memo-add-reply" data-id="${esc(n.id)}" data-file="${esc(n.fileId)}">등록</button>
@@ -3271,6 +3268,7 @@ function memoRepliesHTML(n, { own = false } = {}) {
 
 function memoCardHTML(n) {
   const mine = isMineItem(n);
+  const replies = Array.isArray(n.replies) ? n.replies : [];
   return `<div class="memo-card ${isNewNote(n) ? 'is-new' : ''} ${n.isPrivate ? 'is-private' : ''}" data-note-card="${esc(n.id)}">
     <button type="button" class="memo-file" data-act="memo-jump" data-id="${esc(n.fileId)}" data-note-id="${esc(n.id)}" data-t="${n.t ?? ''}">
       <span class="mf-name">${esc(fileTrackLabel(n.file, n.fileId))}</span>
@@ -3280,6 +3278,7 @@ function memoCardHTML(n) {
       <div class="memo-body">
         <div class="memo-text">${esc(n.text)}</div>
         <div class="memo-meta">${n.isPrivate ? '<span class="privbadge">🔒 나만 보기</span> ' : ''}${esc(fmtDate(n.createdAt))} ${isNewNote(n) ? '<span class="newbadge">NEW</span>' : ''}
+          ${n.isPrivate ? '' : `<button type="button" class="memo-reply-open" data-act="memo-reply-open" data-note="${esc(n.id)}">답글${replies.length ? ` ${replies.length}` : ''}</button>`}
           ${mine ? `<button type="button" class="memo-del" data-act="memo-del" data-file="${esc(n.fileId)}" data-id="${esc(n.id)}" data-priv="${n.isPrivate ? '1' : ''}">삭제</button>` : ''}
         </div>
       </div>
