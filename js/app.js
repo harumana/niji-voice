@@ -469,7 +469,7 @@ if (settings.rootId && !isValidDriveId(settings.rootId)) {
   saveJSON(SETTINGS_KEY, settings);
 }
 const personal = Object.assign(
-  { nickname: '게스트', nicknamesByEmail: {}, lastEmail: '', favorites: {}, playlists: [], notesSeenAt: 0, lastFileId: null, lastLiver: null, positions: {}, playHistory: {}, resumePlayback: true },
+  { nickname: '게스트', nicknamesByEmail: {}, lastEmail: '', favorites: {}, playlists: [], notesSeenAt: 0, seenNoteIds: {}, lastFileId: null, lastLiver: null, positions: {}, playHistory: {}, resumePlayback: true },
   loadJSON(PERSONAL_KEY, {})
 );
 if (!personal.nicknamesByEmail || typeof personal.nicknamesByEmail !== 'object') personal.nicknamesByEmail = {};
@@ -1365,8 +1365,30 @@ function setFav(id, on) {
 }
 
 function isNewNote(n) {
-  if (n?.isPrivate) return false;
-  return !isMineItem(n) && new Date(n.createdAt).getTime() > (personal.notesSeenAt || 0);
+  if (!n || n.isPrivate) return false;
+  if (isMineItem(n)) return false;
+  if (personal.seenNoteIds && personal.seenNoteIds[n.id]) return false;
+  return new Date(n.createdAt).getTime() > (personal.notesSeenAt || 0);
+}
+
+function markNotesSeen(notes) {
+  if (!Array.isArray(notes) || !notes.length) return false;
+  if (!personal.seenNoteIds || typeof personal.seenNoteIds !== 'object') personal.seenNoteIds = {};
+  let changed = false;
+  for (const n of notes) {
+    if (n && n.id && !n.isPrivate && !isMineItem(n) && !personal.seenNoteIds[n.id]) {
+      personal.seenNoteIds[n.id] = 1;
+      changed = true;
+    }
+  }
+  if (changed) {
+    const keys = Object.keys(personal.seenNoteIds);
+    if (keys.length > 500) {
+      for (const k of keys.slice(0, keys.length - 500)) delete personal.seenNoteIds[k];
+    }
+    savePersonal();
+  }
+  return changed;
 }
 
 function newNotesFor(id) {
@@ -4651,6 +4673,11 @@ function openMemoSheet(file) {
     </div>
   `);
 
+  if (markNotesSeen(notes)) {
+    renderTabs();
+    renderList();
+  }
+
   let stamp = t;
   body.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-act]');
@@ -6510,6 +6537,10 @@ function bindEvents() {
     const b = e.target.closest('.tab');
     if (!b) return;
     state.view = b.dataset.view;
+    if (state.view === 'notes') {
+      personal.notesSeenAt = Date.now();
+      savePersonal();
+    }
     state.openPlaylistId = null;
     state.openSeries = null;
     state.selected.clear();
