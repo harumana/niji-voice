@@ -543,7 +543,7 @@ const setMemoPrivate = (v) => { try { localStorage.setItem('niji.memoPrivate', v
 function combinedNotesOf(fileId) {
   const p = priv.notesOf(fileId);
   const s = shared ? shared.notesOf(fileId) : [];
-  return [...p, ...s].sort((a, b) => (a.t ?? 0) - (b.t ?? 0));
+  return [...p, ...s].sort((a, b) => (new Date(b.createdAt).getTime() || 0) - (new Date(a.createdAt).getTime() || 0));
 }
 
 function combinedAllNotes() {
@@ -4732,11 +4732,12 @@ function openMemoSheet(file) {
 
 function jumpTo(file, seconds) {
   if (!Number.isFinite(seconds)) return;
+  const target = Math.max(0, seconds - 1);
   if (player?.current?.id === file.id) {
-    player.seek(seconds);
+    player.seek(target);
     if (!player.isPlaying) player.toggle();
   } else {
-    playFile(file, { startAt: seconds });
+    playFile(file, { startAt: target });
   }
 }
 
