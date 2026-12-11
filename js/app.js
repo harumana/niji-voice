@@ -3266,18 +3266,52 @@ function memoRepliesHTML(n, { own = false } = {}) {
     </div>`;
 }
 
+function noteQuoteAt(fileId, sec) {
+  if (sec == null || sec === '' || !Number.isFinite(Number(sec))) return '';
+  const lines = parsedCache.get(fileId)?.lyrics;
+  if (!Array.isArray(lines) || !lines.length) return '';
+  const t = Number(sec);
+  let hit = null;
+  for (const l of lines) {
+    if (l.time <= t + 0.5) hit = l;
+    else break;
+  }
+  if (!hit && lines[0] && lines[0].time <= t + 2) hit = lines[0];
+  return (hit?.trans || hit?.orig || '').trim();
+}
+
+function noteSourceLabel(file, fileId) {
+  const f = file || fileById(fileId);
+  if (!f) return '보이스';
+  const liver = (f.liver || '').trim();
+  let theme = (f.theme || f.folder || '').trim();
+  theme = theme.replace(/^\d{4}_/, '').replace(/ボイス$/, '').trim();
+  if (liver && theme && theme !== liver) return `${liver} · ${theme}`;
+  return liver || theme || fileTitle(f);
+}
+
 function memoCardHTML(n) {
   const mine = isMineItem(n);
   const replies = Array.isArray(n.replies) ? n.replies : [];
+  const src = noteSourceLabel(n.file, n.fileId);
+  const quote = (n.quote || '').trim() || noteQuoteAt(n.fileId, n.t);
+  const quoteHTML = quote
+    ? `<div class="memo-quote">“${esc(quote)}”</div>`
+    : `<div class="memo-quote is-fallback">${esc(fileTrackLabel(n.file, n.fileId))}</div>`;
+  const shortDate = fmtDate(n.createdAt).replace(/^\d{4}\.\s*/, '').replace(/\s+\d{2}:\d{2}$/, '');
   return `<div class="memo-card ${isNewNote(n) ? 'is-new' : ''} ${n.isPrivate ? 'is-private' : ''}" data-note-card="${esc(n.id)}">
     <button type="button" class="memo-file" data-act="memo-jump" data-id="${esc(n.fileId)}" data-note-id="${esc(n.id)}" data-t="${n.t ?? ''}">
-      <span class="mf-name">${esc(fileTrackLabel(n.file, n.fileId))}</span>
-      <span class="mf-time">${n.t != null ? fmtTime(n.t) : '전체'}</span>
+      <div class="memo-src">${esc(src)}</div>
+      <div class="memo-top-pills">
+        <span class="mf-time">${n.t != null ? fmtTime(n.t) : '전체'}</span>
+        ${isNewNote(n) ? '<span class="newbadge">NEW</span>' : ''}
+      </div>
+      ${quoteHTML}
     </button>
     <div class="memo">
       <div class="memo-body">
         <div class="memo-text">${esc(n.text)}</div>
-        <div class="memo-meta">${n.isPrivate ? '<span class="privbadge">🔒 나만 보기</span> ' : ''}${esc(fmtDate(n.createdAt))} ${isNewNote(n) ? '<span class="newbadge">NEW</span>' : ''}
+        <div class="memo-meta">${n.isPrivate ? '<span class="privbadge">🔒</span> ' : ''}${esc(shortDate)}
           ${n.isPrivate ? '' : `<button type="button" class="memo-reply-open" data-act="memo-reply-open" data-note="${esc(n.id)}">답글${replies.length ? ` ${replies.length}` : ''}</button>`}
           ${mine ? `<button type="button" class="memo-del" data-act="memo-del" data-file="${esc(n.fileId)}" data-id="${esc(n.id)}" data-priv="${n.isPrivate ? '1' : ''}">삭제</button>` : ''}
         </div>
@@ -3355,9 +3389,15 @@ function renderNotes() {
     const list = byAuthor.get(key);
     const a = labelOf.get(key);
     const mine = mineOf.get(key);
-    return `<section class="memo-group">
-      <h3 class="col-liver">${esc(a)}${mine ? ' (나)' : ''}<span>${list.length}</span></h3>
-      ${list.map(memoCardHTML).join('')}
+    const collapsed = mine ? !state.memoOpenMine : !!(state.memoCollapsedKeys && state.memoCollapsedKeys.has(key));
+    const newCnt = mine ? 0 : list.filter(isNewNote).length;
+    return `<section class="memo-group ${collapsed ? 'is-collapsed' : ''}">
+      <button type="button" class="memo-group-toggle" data-act="toggle-memo-group" data-key="${esc(key)}" data-mine="${mine ? '1' : ''}">
+        <span class="mgt-arrow">${collapsed ? '▸' : '▾'}</span>
+        <span class="mgt-name">${esc(a)}${mine ? ' (내 메모)' : ''}</span>
+        <span class="mgt-cnt">${list.length}${newCnt ? ` · 새 ${newCnt}` : ''}</span>
+      </button>
+      ${collapsed ? '' : `<div class="memo-grid">${list.map(memoCardHTML).join('')}</div>`}
     </section>`;
   }).join('');
 
@@ -4716,11 +4756,12 @@ function openMemoSheet(file) {
       if (stamp > 0 && player?.current?.id !== file.id) {
         // keep the stamped time only for the playing file
       }
+      const quote = noteQuoteAt(file.id, stamp);
       if (isMemoPrivate()) {
-        await priv.addNote(file.id, { text, t: stamp });
+        await priv.addNote(file.id, { text, t: stamp, quote });
         toast('나만 보는 메모를 남겼어요');
       } else {
-        await shared.addNote(file.id, { author: personal.nickname, authorEmail: currentUserEmail(), text, t: stamp });
+        await shared.addNote(file.id, { author: personal.nickname, authorEmail: currentUserEmail(), text, t: stamp, quote });
         toast('메모를 남겼어요');
       }
       renderList();
@@ -5043,11 +5084,12 @@ function bindNoteSheet(body, file) {
       const raw = stampEl ? stampEl.dataset.t : '';
       const t = raw === '' || raw == null ? null : Number(raw);
       if (inp) inp.value = '';
+      const quote = noteQuoteAt(file.id, t);
       if (isMemoPrivate()) {
-        await priv.addNote(file.id, { text, t });
+        await priv.addNote(file.id, { text, t, quote });
         toast(t == null ? '나만 보는 메모를 남겼어요 (전체)' : '나만 보는 메모를 남겼어요');
       } else {
-        await shared.addNote(file.id, { author: personal.nickname, authorEmail: currentUserEmail(), text, t });
+        await shared.addNote(file.id, { author: personal.nickname, authorEmail: currentUserEmail(), text, t, quote });
         toast(t == null ? '메모를 남겼어요 (전체)' : '메모를 남겼어요');
       }
       renderList();
@@ -5751,11 +5793,12 @@ function openNowPlaying() {
       const stampEl = $('#npMemoStamp');
       const raw = stampEl ? stampEl.dataset.t : '';
       const t = raw === '' || raw == null ? null : Number(raw); // '전체'면 t=null
+      const quote = noteQuoteAt(file.id, t);
       if (isMemoPrivate()) {
-        await priv.addNote(file.id, { text, t });
+        await priv.addNote(file.id, { text, t, quote });
         toast(t == null ? '나만 보는 메모를 남겼어요 (전체)' : '나만 보는 메모를 남겼어요');
       } else {
-        await shared.addNote(file.id, { author: personal.nickname, authorEmail: currentUserEmail(), text, t });
+        await shared.addNote(file.id, { author: personal.nickname, authorEmail: currentUserEmail(), text, t, quote });
         toast(t == null ? '메모를 남겼어요 (전체)' : '메모를 남겼어요');
       }
       renderList();
@@ -7108,6 +7151,18 @@ async function onListClick(e) {
     personal.notesSeenAt = Date.now();
     savePersonal();
     renderTabs(); renderList(); return;
+  }
+  if (act === 'toggle-memo-group') {
+    if (action.dataset.mine === '1') {
+      state.memoOpenMine = !state.memoOpenMine;
+    } else {
+      const k = action.dataset.key;
+      if (!state.memoCollapsedKeys) state.memoCollapsedKeys = new Set();
+      if (state.memoCollapsedKeys.has(k)) state.memoCollapsedKeys.delete(k);
+      else state.memoCollapsedKeys.add(k);
+    }
+    renderList();
+    return;
   }
   if (act === 'memo-jump') {
     markNoteIdSeen(action.dataset.noteId, action);

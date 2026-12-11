@@ -750,9 +750,10 @@ export class SharedMeta {
 
   notesOf(fileId) { return (this.data.notes[fileId] || []).slice().sort((a, b) => (a.t ?? 0) - (b.t ?? 0)); }
 
-  async addNote(fileId, { author, authorEmail = '', text, t }) {
+  async addNote(fileId, { author, authorEmail = '', text, t, quote = '' }) {
     // 공용 메타에는 '나만 보기' 메모가 절대 들어가지 않는다 (그쪽은 PrivateNotes가 따로 보관)
     if (arguments[1] && arguments[1].isPrivate === true) return null;
+    const q = String(quote || '').trim().slice(0, 140);
     const note = {
       id: 'n_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
       author: String(author || '익명').slice(0, 30),
@@ -760,6 +761,7 @@ export class SharedMeta {
       text: String(text || '').slice(0, 500),
       t: Number.isFinite(t) ? Math.round(t * 10) / 10 : null,
       createdAt: new Date().toISOString(),
+      ...(q ? { quote: q } : {}),
     };
     await this.commit((d) => {
       d.notes[fileId] = [...(d.notes[fileId] || []), note];
@@ -1082,13 +1084,15 @@ export class PrivateNotes {
     return rows.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
   }
 
-  async addNote(fileId, { text, t }) {
+  async addNote(fileId, { text, t, quote = '' }) {
+    const q = String(quote || '').trim().slice(0, 140);
     const note = {
       id: 'pn_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
       text: String(text || '').slice(0, 500),
       t: Number.isFinite(t) ? Math.round(t * 10) / 10 : null,
       createdAt: new Date().toISOString(),
       isPrivate: true,
+      ...(q ? { quote: q } : {}),
     };
     await this.commit((d) => {
       d.notes[fileId] = [...(d.notes[fileId] || []), note];
