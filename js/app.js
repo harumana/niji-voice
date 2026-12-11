@@ -2791,6 +2791,16 @@ function themeTileHTML(tag, files) {
   </button>`;
 }
 
+function sortThemeTracks(list) {
+  return list.slice().sort((a, b) => {
+    const na = Number(trackNoFor(a) || 999), nb = Number(trackNoFor(b) || 999);
+    if (na !== nb) return na - nb;
+    const ra = trackVariantRank(a), rb = trackVariantRank(b);
+    if (ra !== rb) return ra - rb;
+    return displayName(a.name || '').localeCompare(displayName(b.name || ''), 'ko', { numeric: true });
+  });
+}
+
 function renderThemeDetail(tag) {
   const area = $('#listArea');
   const files = filteredFiles().filter((f) => themeOf(f).includes(tag));
@@ -2816,15 +2826,8 @@ function renderThemeDetail(tag) {
   const liverCount = new Set(files.flatMap((f) => liversOf(f))).size;
   const compact = state.themeCompact !== false;
   const playBtn = (liver) => `<button type="button" class="ttrk-play" data-act="theme-liver-play" data-liver="${esc(liver)}" aria-label="${esc(shortLiver(liver))} 전체 재생" title="이 라이버 트랙 전부 이어 듣기"><svg><use href="#i-play"/></svg></button>`;
-  const sortTrackList = (list) => list.slice().sort((a, b) => {
-    const na = Number(trackNoFor(a) || 999), nb = Number(trackNoFor(b) || 999);
-    if (na !== nb) return na - nb;
-    const ra = trackVariantRank(a), rb = trackVariantRank(b);
-    if (ra !== rb) return ra - rb;
-    return displayName(a.name || '').localeCompare(displayName(b.name || ''), 'ko', { numeric: true });
-  });
   const cells = [...byLiver.entries()].map(([liver, rawList]) => {
-    const list = sortTrackList(rawList);
+    const list = sortThemeTracks(rawList);
     return `
     <div class="tcell">
       <div class="tcell-name">${playBtn(liver)}<span class="tn">${esc(shortLiver(liver))}</span><span class="tc">${list.length}</span></div>
@@ -2832,9 +2835,12 @@ function renderThemeDetail(tag) {
         <button type="button" class="ttrk ${player?.current?.id === f.id ? 'is-on' : ''}" data-act="theme-track" data-id="${esc(f.id)}" title="${esc(displayTitleOf(f, { short: true }))}" aria-label="${esc(liver)} ${esc(trackNoFor(f))}">${esc(trackNoFor(f))}</button>`).join('')}</div>
     </div>`;
   }).join('');
-  const blocks = [...byLiver.entries()].map(([liver, list]) => `
+  const blocks = [...byLiver.entries()].map(([liver, rawList]) => {
+    const list = sortThemeTracks(rawList);
+    return `
     <h3 class="col-liver">${playBtn(liver)}<span class="tn">${esc(liver)}</span><span class="tc">${list.length}</span></h3>
-    <div class="sd-tracks">${list.map((f) => cardHTML(f)).join('')}</div>`).join('');
+    <div class="sd-tracks">${list.map((f) => cardHTML(f)).join('')}</div>`;
+  }).join('');
   area.innerHTML = `
     <div class="sd-bar">
       <button type="button" class="sd-ico back" data-act="close-theme" aria-label="뒤로"><svg><use href="#i-chevron"/></svg></button>
@@ -6970,7 +6976,7 @@ async function onListClick(e) {
   }
   if (act === 'theme-liver-play') {
     const liver = action.dataset.liver || '';
-    const list = state.files.filter((f) => liversOf(f).includes(liver) && themeOf(f).includes(state.openTheme || ''));
+    const list = sortThemeTracks(state.files.filter((f) => liversOf(f).includes(liver) && themeOf(f).includes(state.openTheme || '')));
     if (!list.length) { toast('재생할 보이스가 없어요.'); return; }
     if (player.shuffle) player.setShuffle(false);
     player.playFiles(list, 0);
@@ -6984,7 +6990,7 @@ async function onListClick(e) {
     return;
   }
   if (act === 'theme-play') {
-    const list = state.files.filter((f) => themeOf(f).includes(state.openTheme || ''));
+    const list = sortThemeTracks(state.files.filter((f) => themeOf(f).includes(state.openTheme || '')));
     if (!list.length) { toast('재생할 보이스가 없어요.'); return; }
     player.playFiles(list, 0);
     toast(`${list.length}개 재생 시작`);
