@@ -1391,6 +1391,25 @@ function markNotesSeen(notes) {
   return changed;
 }
 
+function markNoteIdSeen(noteId, triggerEl) {
+  if (!noteId) return;
+  if (!personal.seenNoteIds || typeof personal.seenNoteIds !== 'object') personal.seenNoteIds = {};
+  if (!personal.seenNoteIds[noteId]) {
+    personal.seenNoteIds[noteId] = 1;
+    const keys = Object.keys(personal.seenNoteIds);
+    if (keys.length > 500) {
+      for (const k of keys.slice(0, keys.length - 500)) delete personal.seenNoteIds[k];
+    }
+    savePersonal();
+    renderTabs();
+  }
+  const card = triggerEl?.closest?.('[data-note-card]') || document.querySelector(`[data-note-card="${noteId}"]`);
+  if (card) {
+    card.classList.remove('is-new');
+    card.querySelectorAll('.newbadge').forEach((el) => el.remove());
+  }
+}
+
 function newNotesFor(id) {
   return shared.notesOf(id).filter(isNewNote).length;
 }
@@ -3253,7 +3272,7 @@ function memoRepliesHTML(n, { own = false } = {}) {
 function memoCardHTML(n) {
   const mine = isMineItem(n);
   return `<div class="memo-card ${isNewNote(n) ? 'is-new' : ''} ${n.isPrivate ? 'is-private' : ''}" data-note-card="${esc(n.id)}">
-    <button type="button" class="memo-file" data-act="memo-jump" data-id="${esc(n.fileId)}" data-t="${n.t ?? ''}">
+    <button type="button" class="memo-file" data-act="memo-jump" data-id="${esc(n.fileId)}" data-note-id="${esc(n.id)}" data-t="${n.t ?? ''}">
       <span class="mf-name">${esc(fileTrackLabel(n.file, n.fileId))}</span>
       <span class="mf-time">${n.t != null ? fmtTime(n.t) : '전체'}</span>
     </button>
@@ -4660,7 +4679,7 @@ function openMemoSheet(file) {
       ${notes.length ? notes.map((n) => `
         <div class="memo-card ${n.isPrivate ? 'is-private' : ''}" data-note-card="${esc(n.id)}">
           <div class="memo" data-note="${esc(n.id)}">
-            <button class="memo-time" data-act="jump" data-t="${n.t ?? ''}">${n.t != null ? fmtTime(n.t) : '전체'}</button>
+            <button class="memo-time" data-act="jump" data-note-id="${esc(n.id)}" data-t="${n.t ?? ''}">${n.t != null ? fmtTime(n.t) : '전체'}</button>
             <div class="memo-body">
               <div class="memo-text">${esc(n.text)}</div>
               <div class="memo-meta">${n.isPrivate ? '<span class="privbadge">🔒 나만 보기</span>' : esc(displayAuthor(n))} · ${esc(fmtDate(n.createdAt))} ${isNewNote(n) ? '<span class="newbadge">NEW</span>' : ''}
@@ -4672,11 +4691,6 @@ function openMemoSheet(file) {
         </div>`).join('') : '<div class="note">아직 메모가 없어요.</div>'}
     </div>
   `);
-
-  if (markNotesSeen(notes)) {
-    renderTabs();
-    renderList();
-  }
 
   let stamp = t;
   body.addEventListener('click', async (e) => {
@@ -4714,6 +4728,7 @@ function openMemoSheet(file) {
       openMemoSheet(file);
     }
     if (act === 'jump' && b.dataset.t !== '') {
+      markNoteIdSeen(b.dataset.noteId, b);
       jumpTo(file, Number(b.dataset.t));
       closeSheet();
     }
@@ -4907,7 +4922,7 @@ function nsNoteHTML(n, { file = null, withFile = false } = {}) {
   const mine = isMineItem(n);
   const fid = n.fileId || file?.id || '';
   const time = n.t != null ? fmtTime(n.t) : '전체';
-  const jump = `data-act="ns-jump" data-id="${esc(fid)}" data-t="${n.t ?? ''}"`;
+  const jump = `data-act="ns-jump" data-id="${esc(fid)}" data-note-id="${esc(n.id)}" data-t="${n.t ?? ''}"`;
   return `
     <div class="memo-card ${n.isPrivate ? 'is-private' : ''}" data-note-card="${esc(n.id)}">
       ${withFile ? `<button type="button" class="memo-file" ${jump}>
@@ -5043,6 +5058,7 @@ function bindNoteSheet(body, file) {
     }
 
     if (act === 'ns-jump') {
+      markNoteIdSeen(b.dataset.noteId, b);
       const id = b.dataset.id || file.id;
       const f = fileById(id);
       if (!f) return;
@@ -5052,7 +5068,7 @@ function bindNoteSheet(body, file) {
         if (!same) { playFile(f); closeSheet(); }
         return;
       }
-      const sec = Number(raw);
+      const sec = Math.max(0, Number(raw) - 1);
       if (same) {
         player.seek(sec);
         if (!player.isPlaying) player.toggle();
@@ -6538,10 +6554,6 @@ function bindEvents() {
     const b = e.target.closest('.tab');
     if (!b) return;
     state.view = b.dataset.view;
-    if (state.view === 'notes') {
-      personal.notesSeenAt = Date.now();
-      savePersonal();
-    }
     state.openPlaylistId = null;
     state.openSeries = null;
     state.selected.clear();
@@ -7099,6 +7111,7 @@ async function onListClick(e) {
     renderTabs(); renderList(); return;
   }
   if (act === 'memo-jump') {
+    markNoteIdSeen(action.dataset.noteId, action);
     const f = fileById(action.dataset.id);
     if (!f) return;
     const t = action.dataset.t;
