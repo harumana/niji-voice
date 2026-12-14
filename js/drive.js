@@ -279,12 +279,15 @@ export class Drive {
 
   /**
    * Walk a folder tree.
-   * @returns {Promise<{folders: Array, files: Array, root: object}>}
+   * @returns {Promise<{folders: Array, files: Array, root: object, failed: Set<string>}>}
+   *   `failed` — 목록을 못 읽은 폴더 id. 빈 폴더와 구분해서, 부르는 쪽이 알고 있던
+   *   항목을 그대로 둘 수 있게 한다 (일시 오류로 목록이 사라지면 안 된다).
    */
   async tree(rootId, { onProgress, concurrency = 4, skipFolder } = {}) {
     const root = { id: rootId, name: 'NIJI VOICE', parentId: null, driveId: null };
     const folders = [];
     const files = [];
+    const failed = new Set();
     let done = 0;
     const queue = [root];
     const seen = new Set();
@@ -299,6 +302,7 @@ export class Drive {
           children = await this.listChildren(folder.id);
         } catch (e) {
           if (e instanceof NeedsAuth) throw e;
+          failed.add(folder.id);   // 모르는 것이지 비어 있는 게 아니다
           children = [];
         }
         const img = children.find((f) => isImage(f));
@@ -329,7 +333,7 @@ export class Drive {
     };
 
     await Promise.all(Array.from({ length: Math.min(concurrency, 4) }, worker));
-    return { root, folders, files };
+    return { root, folders, files, failed };
   }
 
   /* ─────────────────── incremental change feed ─────────────────── */
@@ -376,6 +380,42 @@ export class Drive {
       }
     }
     return { changes, startPageToken };
+  }
+
+  /**
+   * 시간 기준 조회 — 마지막 동기화 이후 바뀐 항목을 폴더를 하나씩 도는 대신 한 번에 받는다.
+   * changes.list가 놓친 새 폴더·새 파일을 수동 새로고침에서 확인하는 안전망.
+   * @param {string} sinceIso RFC3339 (예: 2026-12-14T01:00:00.000Z)
+   */
+  async listModifiedSince(sinceIso, driveId, { pageSize = 1000 } = {}) {
+    const fetchAll = async (params) => {
+      const out = [];
+      let pageToken = '';
+      let guard = 0;
+      do {
+        const query = qs({
+          q: `modifiedTime > '${sinceIso}' and trashed = false`,
+          fields: 'nextPageToken, files(id,name,mimeType,size,createdTime,modifiedTime,parents,driveId,thumbnailLink)',
+          pageSize: String(pageSize),
+          ...params,
+          ...DRIVE_PARAMS,
+          pageToken,
+        });
+        const res = await this.raw(`${API}/files?${query}`);
+        const json = await res.json();
+        out.push(...(json.files || []));
+        pageToken = json.nextPageToken || '';
+      } while (pageToken && guard++ < 20);
+      return out;
+    };
+
+    try {
+      return await fetchAll(driveId ? { corpora: 'drive', driveId } : {});
+    } catch (e) {
+      if (!driveId || ![400, 403, 404].includes(e?.status)) throw e;
+      // 드라이브 범위 조회가 막히는 계정도 있다 — 내가 볼 수 있는 모든 드라이브에서 받아 온 뒤 트리 안만 골라 쓴다
+      return fetchAll({ corpora: 'allDrives' });
+    }
   }
 
   async listDrives() {
@@ -518,6 +558,25 @@ function noteId(n) {
   return 'n_' + Math.abs(hash(`${n.author}|${n.createdAt}|${n.text}`)).toString(36);
 }
 
+/** 답글 하나를 가리키는 키 — 메모 id는 파일 단위라 파일 id까지 붙인다 */
+function replyKey(fileId, noteIdValue, replyIdValue) {
+  return `${fileId}|${noteIdValue}|${replyIdValue}`;
+}
+
+/**
+ * 답글 합집합 — 원격에 같은 메모가 이미 있어도 내가 단 답글이 사라지지 않게 한다.
+ * 지운 답글(removed)은 다시 살리지 않고, 시간순으로 정렬한다.
+ */
+function mergeReplyList(fileId, noteIdValue, a = [], b = [], removed = null) {
+  const out = new Map();
+  for (const r of [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])]) {
+    if (!r || !r.id) continue;
+    if (removed && removed.has(replyKey(fileId, noteIdValue, r.id))) continue;
+    if (!out.has(r.id)) out.set(r.id, r);
+  }
+  return [...out.values()].sort((x, y) => String(x.createdAt || '').localeCompare(String(y.createdAt || '')));
+}
+
 function hash(str) {
   let h = 0;
   for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) | 0;
@@ -595,6 +654,7 @@ export class SharedMeta {
     this.queue = Promise.resolve();
     this.removedTags = new Map();   // fileId -> Set(tag)
     this.removedNotes = new Set();  // note ids
+    this.removedReplies = new Set(); // fileId|noteId|replyId — 지운 답글이 병합으로 되살아나지 않게
     this.lastError = null;
     this.onError = null;
     this.listeners = new Set();
@@ -649,7 +709,13 @@ export class SharedMeta {
 
     for (const [fileId, notes] of Object.entries(local.notes)) {
       const byId = new Map((out.notes[fileId] || []).map((n) => [n.id, n]));
-      for (const n of notes) if (!byId.has(n.id)) byId.set(n.id, n);
+      for (const n of notes) {
+        const prev = byId.get(n.id);
+        if (!prev) { byId.set(n.id, n); continue; }
+        // 원격에 이미 있는 메모 — 답글은 id 기준 합집합으로 합친다 (통째로 덮어쓰면 방금 단 답글이 사라진다)
+        const replies = mergeReplyList(fileId, n.id, prev.replies, n.replies, this.removedReplies);
+        if (replies.length) prev.replies = replies; else delete prev.replies;
+      }
       const merged = [...byId.values()]
         .filter((n) => !this.removedNotes.has(n.id))
         .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
@@ -811,6 +877,7 @@ export class SharedMeta {
     const e = String(byEmail || '').trim().toLowerCase();
     const ownerOk = (e && reply.authorEmail) ? (reply.authorEmail.toLowerCase() === e) : (!by || reply.author === by);
     if (!ownerOk) { const err = new Error('남이 남긴 답글은 지울 수 없어요'); err.code = 'not_owner'; throw err; }
+    this.removedReplies.add(replyKey(fileId, noteIdValue, replyIdValue));
     await this.commit((d) => {
       const n = (d.notes[fileId] || []).find((x) => x.id === noteIdValue);
       if (!n) return;

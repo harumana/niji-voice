@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 196;
+const APP_BUILD = 206;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -877,9 +877,9 @@ function loadChangeState() {
     const t = raw.trim();
     if (t.startsWith('{')) {
       const v = JSON.parse(t);
-      return v?.token ? { token: String(v.token), driveId: v.driveId || '' } : null;
+      return v?.token ? { token: String(v.token), driveId: v.driveId || '', savedAt: Number(v.savedAt) || 0 } : null;
     }
-    return { token: t, driveId: '' };
+    return { token: t, driveId: '', savedAt: 0 };
   } catch { return null; }
 }
 
@@ -935,6 +935,33 @@ function locateFolder(folderId, folderMap, rootId) {
     cur = f.parentId;
   }
   return { inside: false, skipped };
+}
+
+/**
+ * 변경 목록에 없는 부모 폴더를 드라이브에서 확인해 트리에 채운다.
+ * 새 폴더 안의 파일은 폴더 변경 항목이 빠져 오면 영영 목록에 들어오지 못한다 — 여기서 막는다.
+ * @returns {Promise<{ok: boolean, added: Array}>} added: 이번에 채운 상위→하위 폴더들
+ */
+async function ensureFolderChain(folderMap, folderId, rootId) {
+  const added = [];
+  let cur = String(folderId || '');
+  if (!cur || cur === rootId) return { ok: true, added };
+  const undo = () => { for (const f of added) folderMap.delete(f.id); };
+  for (let guard = 0; guard < 12 && cur && cur !== rootId; guard += 1) {
+    if (folderMap.has(cur)) return { ok: true, added };
+    let meta = null;
+    try { meta = await drive.getFileMeta(cur, 'id,name,parents,driveId'); } catch { undo(); return { ok: false, added: [] }; }
+    if (!meta?.id) { undo(); return { ok: false, added: [] }; }
+    if (skipFolderFilter(meta.name || '')) { undo(); return { ok: false, added: [] }; }   // 건너뛰는 폴더 아래
+    const pid = Array.isArray(meta.parents) && meta.parents[0] ? meta.parents[0] : '';
+    const entry = { id: meta.id, name: meta.name || '', parentId: pid, driveId: meta.driveId || null };
+    folderMap.set(meta.id, entry);
+    added.push(entry);
+    cur = pid;
+  }
+  const ok = cur === rootId || folderMap.has(cur);
+  if (!ok) undo();   // 트리 밖 체인 — 목록에 남기지 않는다
+  return { ok, added: ok ? added : [] };
 }
 
 let lastSyncInfo = { at: 0, mode: '', added: 0, updated: 0, removed: 0, invalidated: 0, error: '' };
@@ -998,63 +1025,80 @@ async function applyTreeChanges(changes, { rootId }) {
     pending.push({ id, f });
   }
 
-  for (let pass = 0; pass < 5 && pending.length; pass += 1) {
-    const retry = [];
-    for (const { id, f } of pending) {
-      let parentId = Array.isArray(f.parents) && f.parents.length ? f.parents[0] : '';
-      if (!parentId) {
-        // 부모 정보가 빠져 오면 이미 알고 있는 자리를 그대로 둔다
-        parentId = fileMap.get(id)?.parentId || folderMap.get(id)?.parentId || '';
-        if (!parentId) continue;
-      }
-      const loc = parentId === rootId
-        ? { inside: true, skipped: false }
-        : locateFolder(parentId, folderMap, rootId);
-      if (loc.pending) { retry.push({ id, f }); continue; }
-      if (!loc.inside || loc.skipped) {
-        // 트리 밖이거나 건너뛰는 폴더 아래 — 예전에 트리에 있었으면 지운다
-        if (folderMap.has(id)) dropSubtree(id);
-        else dropFile(id);
-        continue;
-      }
-
-      if (f.mimeType === FOLDER_MIME) {
-        if (skipFolderFilter(f.name || '')) {
+  const runPending = async (list) => {
+    let bag = list;
+    for (let pass = 0; pass < 5 && bag.length; pass += 1) {
+      const retry = [];
+      for (const { id, f } of bag) {
+        let parentId = Array.isArray(f.parents) && f.parents.length ? f.parents[0] : '';
+        if (!parentId) {
+          // 부모 정보가 빠져 오면 이미 알고 있는 자리를 그대로 둔다
+          parentId = fileMap.get(id)?.parentId || folderMap.get(id)?.parentId || '';
+          if (!parentId) continue;
+        }
+        const loc = parentId === rootId
+          ? { inside: true, skipped: false }
+          : locateFolder(parentId, folderMap, rootId);
+        if (loc.pending) { retry.push({ id, f }); continue; }
+        if (!loc.inside || loc.skipped) {
+          // 트리 밖이거나 건너뛰는 폴더 아래 — 예전에 트리에 있었으면 지운다
           if (folderMap.has(id)) dropSubtree(id);
+          else dropFile(id);
           continue;
         }
-        const prev = folderMap.get(id);
-        folderMap.set(id, { id, name: f.name || '', parentId, driveId: f.driveId || prev?.driveId || null });
-        if (prev) {
-          if (prev.parentId !== parentId) rescanFolders.add(id);   // 옮겨 온 폴더는 그 안까지 본다
-          updated += 1;
-        } else {
-          added += 1;
-          rescanFolders.add(id);   // 안에 있던 파일은 변경 목록에 안 나온다 — 그 폴더만 훑는다
+
+        if (f.mimeType === FOLDER_MIME) {
+          if (skipFolderFilter(f.name || '')) {
+            if (folderMap.has(id)) dropSubtree(id);
+            continue;
+          }
+          const prev = folderMap.get(id);
+          folderMap.set(id, { id, name: f.name || '', parentId, driveId: f.driveId || prev?.driveId || null });
+          if (prev) {
+            if (prev.parentId !== parentId) rescanFolders.add(id);   // 옮겨 온 폴더는 그 안까지 본다
+            updated += 1;
+          } else {
+            added += 1;
+            rescanFolders.add(id);   // 안에 있던 파일은 변경 목록에 안 나온다 — 그 폴더만 훑는다
+          }
+        } else if (isAudio(f)) {
+          const prev = fileMap.get(id);
+          fileMap.set(id, {
+            id,
+            name: f.name || '',
+            size: Number(f.size || 0),
+            createdTime: f.createdTime || prev?.createdTime || '',
+            modifiedTime: f.modifiedTime || '',
+            parentId,
+            driveId: f.driveId || prev?.driveId || null,
+            folderCover: prev?.folderCover || null,
+            folderCoverId: prev?.folderCoverId || null,
+          });
+          touchedFolders.add(parentId);
+          changedAudio.add(id);   // 같은 ID로 자막만 덮어써도 여기서 걸린다
+          if (prev) updated += 1; else added += 1;
+        } else if (isImage(f)) {
+          folderImage.set(parentId, { id, thumbnailLink: f.thumbnailLink || '' });
+          touchedFolders.add(parentId);
         }
-      } else if (isAudio(f)) {
-        const prev = fileMap.get(id);
-        fileMap.set(id, {
-          id,
-          name: f.name || '',
-          size: Number(f.size || 0),
-          createdTime: f.createdTime || prev?.createdTime || '',
-          modifiedTime: f.modifiedTime || '',
-          parentId,
-          driveId: f.driveId || prev?.driveId || null,
-          folderCover: prev?.folderCover || null,
-          folderCoverId: prev?.folderCoverId || null,
-        });
-        touchedFolders.add(parentId);
-        changedAudio.add(id);   // 같은 ID로 자막만 덮어써도 여기서 걸린다
-        if (prev) updated += 1; else added += 1;
-      } else if (isImage(f)) {
-        folderImage.set(parentId, { id, thumbnailLink: f.thumbnailLink || '' });
-        touchedFolders.add(parentId);
       }
+      bag = retry;
     }
-    pending = retry;
+    return bag;
+  };
+
+  pending = await runPending(pending);
+  if (pending.length) {
+    // 폴더가 변경 목록에 아예 없다(이미 소진·누락) — 드라이브에서 부모 체인을 확인해 채운 뒤 한 번 더 시도한다
+    const parents = [...new Set(pending.map(({ f }) => ((Array.isArray(f.parents) && f.parents[0]) || '')))].filter(Boolean);
+    for (const pid of parents) {
+      const got = await ensureFolderChain(folderMap, pid, rootId);
+      for (const folder of got.added) { added += 1; rescanFolders.add(folder.id); }
+    }
+    pending = await runPending(pending);
   }
+  // 그래도 부모를 모르면 일부만 반영한 목록을 저장하지 않고 전체 스캔으로 넘긴다
+  if (pending.length) return { fallback: true };
 
   // 3) 새로 들어왔거나 옮겨 온 폴더는 그 안까지 한 번 훑어 채운다
   //    한 번에 너무 많은 폴더가 옮겨 오면 전체 스캔 한 번이 더 싸다
@@ -1175,7 +1219,28 @@ async function loadTree({ onProgress } = {}) {
 
   const started = await beginFullScan();
   const prev = new Map(state.files.filter((f) => !f.offline).map((f) => [f.id, f]));
+  const prevFolders = new Map(state.folders.map((f) => [f.id, f]));
   const tree = await drive.tree(settings.rootId, { skipFolder: skipFolderFilter, onProgress });
+  // 목록을 못 읽은 폴더는 '비었다'가 아니라 '모른다' — 알고 있던 항목을 그대로 살려 둔다
+  if (tree.failed?.size) {
+    const keptFolders = new Set(tree.folders.map((f) => f.id));
+    const keptFiles = new Set(tree.files.map((f) => f.id));
+    const underFailed = (pid) => {
+      let cur = pid;
+      for (let guard = 0; cur && cur !== settings.rootId && guard < 40; guard += 1) {
+        if (tree.failed.has(cur)) return true;
+        cur = prevFolders.get(cur)?.parentId || '';
+      }
+      return false;
+    };
+    for (const f of prevFolders.values()) {
+      if (!keptFolders.has(f.id) && f.parentId && underFailed(f.parentId)) { tree.folders.push(f); keptFolders.add(f.id); }
+    }
+    for (const f of prev.values()) {
+      if (!keptFiles.has(f.id) && f.parentId && underFailed(f.parentId)) { tree.files.push(f); keptFiles.add(f.id); }
+    }
+    console.warn('[sync] 폴더 목록을 못 읽어 기존 항목을 유지했어요', [...tree.failed]);
+  }
   const changed = new Set();
   if (prev.size) {
     const now = new Set();
@@ -6634,29 +6699,6 @@ function bindEvents() {
     renderList();
   });
 
-async function refreshCurrentView() {
-  if (state.loading) { toast('이미 불러오는 중이에요'); return; }
-  if (!drive.connected) { await loadLive({ interactive: true }); return; }
-  if (state.view === 'notes') {
-    const rb = $('#btnRefresh');
-    rb?.classList.add('spin');
-    try {
-      await refreshMetaOnly();
-      toast('메모를 새로고침했어요');
-    } finally {
-      rb?.classList.remove('spin');
-    }
-    return;
-  }
-  if (state.view === 'lyrics') {
-    await refreshMetaOnly();
-    renderLyricsView();
-    toast('자막을 새로고침했어요');
-    return;
-  }
-  await refresh(true);
-}
-
   $('#btnRefresh').addEventListener('click', refreshCurrentView);
 
   $('#btnSettings').addEventListener('click', openSettings);
@@ -6759,6 +6801,31 @@ async function refreshCurrentView() {
 }
 
 let lastMetaRefresh = 0;
+
+/** 새로고침 버튼·당겨서 새로고침이 함께 쓰는 진입점 (예전엔 bindEvents 안에 갇혀 있어서 스와이프에서 ReferenceError가 났다) */
+async function refreshCurrentView() {
+  if (state.loading) { toast('이미 불러오는 중이에요'); return; }
+  if (!drive.connected) { await loadLive({ interactive: true }); return; }
+  if (state.view === 'notes') {
+    const rb = $('#btnRefresh');
+    rb?.classList.add('spin');
+    try {
+      await refreshMetaOnly();
+      toast('메모를 새로고침했어요');
+    } finally {
+      rb?.classList.remove('spin');
+    }
+    return;
+  }
+  if (state.view === 'lyrics') {
+    await refreshMetaOnly();
+    renderLyricsView();
+    toast('자막을 새로고침했어요');
+    return;
+  }
+  await refresh(true);
+}
+
 async function refreshMetaOnly() {
   if (!drive.connected) return;
   try {
@@ -6785,20 +6852,12 @@ async function pullMissingFromIndex() {
     const folderMap = new Map(state.folders.map((f) => [f.id, f]));
     const fileMap = new Map(state.files.filter((f) => !f.offline).map((f) => [f.id, f]));
     const missing = idx.items.filter((it) => it?.fileId && !fileMap.has(it.fileId));
-    if (!missing.length || missing.length > 40) return 0;
+    if (!missing.length || missing.length > 200) return 0;
     let added = 0;
     const touchedFolders = new Set();
-    const ensureFolderChain = async (fid) => {
-      const chain = [];
-      let cur = fid;
-      for (let g = 0; g < 8 && cur && cur !== rootId && !folderMap.has(cur); g += 1) {
-        const meta = await drive.getFileMeta(cur, 'id,name,parents,driveId');
-        if (!meta?.id) break;
-        const pid = Array.isArray(meta.parents) && meta.parents[0] ? meta.parents[0] : '';
-        chain.push({ id: meta.id, name: meta.name || '', parentId: pid, driveId: meta.driveId || null });
-        cur = pid;
-      }
-      for (const f of chain) folderMap.set(f.id, f);
+    const fillChain = async (fid) => {
+      const got = await ensureFolderChain(folderMap, fid, rootId);
+      return got.ok;
     };
     for (const it of missing) {
       try {
@@ -6806,7 +6865,7 @@ async function pullMissingFromIndex() {
         if (!f?.id || !isAudio(f)) continue;
         const pid = Array.isArray(f.parents) && f.parents[0] ? f.parents[0] : '';
         if (!pid) continue;
-        await ensureFolderChain(pid);
+        if (pid !== rootId && !(await fillChain(pid))) continue;   // 트리 밖이면 넣지 않는다
         fileMap.set(f.id, {
           id: f.id, name: f.name || '', size: Number(f.size || 0),
           createdTime: f.createdTime || '', modifiedTime: f.modifiedTime || '',
@@ -6840,9 +6899,125 @@ async function pullMissingFromIndex() {
   } catch { return 0; }
 }
 
+/**
+ * 수동 새로고침의 안전망 — 마지막 동기화 이후 바뀐 항목을 시간 기준으로 한 번에 받는다.
+ * changes.list가 놓친 새 폴더·새 파일도 여기서 걸리고, 폴더를 하나씩 도는 전체 스캔보다 훨씬 싸다.
+ * @returns {Promise<{added: number, folders: number, full?: boolean}>}
+ */
+async function pullRecentFromDrive({ since = 0 } = {}) {
+  const rootId = state.rootId || settings.rootId;
+  if (!rootId || !drive.connected) return { added: 0, folders: 0 };
+  const now = Date.now();
+  // 토큰을 다시 잡은 직후여도 업로드 시각과 기기 시계가 조금 어긋날 수 있어 5분은 거슬러 본다
+  const from = Math.min(Math.max(Number(since) || 0, now - 7 * 864e5), now - 5 * 60e3);
+  let driveId = '';
+  try { driveId = await resolveDriveId(rootId); } catch {}
+  let items = [];
+  try {
+    items = await drive.listModifiedSince(new Date(from).toISOString(), driveId);
+  } catch (e) {
+    console.warn('[sync] 최근 변경 조회를 건너뛰었어요', e);
+    return { added: 0, folders: 0, error: true };
+  }
+  if (!items.length) return { added: 0, folders: 0, total: 0 };
+  if (items.length > 600) return { added: 0, folders: 0, total: items.length, full: true };
+
+  const folderMap = new Map(state.folders.map((f) => [f.id, f]));
+  const fileMap = new Map(state.files.filter((f) => !f.offline).map((f) => [f.id, f]));
+  const knownFolders = new Set(folderMap.keys());
+  const touched = new Set();
+  const covers = new Map();
+  const tried = new Set();
+  let addedFiles = 0;
+
+  const inside = async (pid) => {
+    if (!pid) return false;
+    if (pid === rootId) return true;
+    if (!folderMap.has(pid) && !tried.has(pid)) {
+      tried.add(pid);
+      await ensureFolderChain(folderMap, pid, rootId);
+    }
+    const loc = locateFolder(pid, folderMap, rootId);
+    return !loc.pending && loc.inside && !loc.skipped;
+  };
+
+  // 폴더 먼저 — 파일의 부모가 이번에 새로 생긴 폴더일 수 있다
+  for (const it of items) {
+    if (it.mimeType !== FOLDER_MIME || it.id === rootId) continue;
+    if (skipFolderFilter(it.name || '')) continue;
+    const pid = Array.isArray(it.parents) && it.parents[0] ? it.parents[0] : '';
+    if (!pid || !(await inside(pid))) continue;
+    const prev = folderMap.get(it.id);
+    folderMap.set(it.id, {
+      id: it.id, name: it.name || '', parentId: pid,
+      driveId: it.driveId || prev?.driveId || null,
+      modifiedTime: it.modifiedTime || prev?.modifiedTime || '',
+    });
+  }
+
+  for (const it of items) {
+    if (it.mimeType === FOLDER_MIME || it.id === rootId) continue;
+    const pid = Array.isArray(it.parents) && it.parents[0] ? it.parents[0] : '';
+    if (!pid || !(await inside(pid))) continue;
+    if (isImage(it)) { covers.set(pid, it); touched.add(pid); continue; }
+    if (!isAudio(it)) continue;
+    const prev = fileMap.get(it.id);
+    const same = prev
+      && prev.parentId === pid
+      && (prev.modifiedTime || '') === (it.modifiedTime || '')
+      && Number(prev.size || 0) === Number(it.size || 0);
+    if (same) continue;
+    fileMap.set(it.id, {
+      id: it.id, name: it.name || '', size: Number(it.size || 0),
+      createdTime: it.createdTime || prev?.createdTime || '',
+      modifiedTime: it.modifiedTime || '',
+      parentId: pid, driveId: it.driveId || prev?.driveId || null,
+      folderCover: prev?.folderCover || null, folderCoverId: prev?.folderCoverId || null,
+    });
+    touched.add(pid);
+    if (!prev) addedFiles += 1;
+  }
+
+  const addedFolders = [...folderMap.keys()].filter((id) => !knownFolders.has(id)).length;
+  if (!addedFiles && !addedFolders) return { added: 0, folders: 0, total: items.length };
+
+  // 새 폴더의 대표 커버 (조회는 최대 8개 폴더까지만)
+  let lookups = 0;
+  for (const fid of touched) {
+    if (!fid || fid === rootId) continue;
+    const targets = [...fileMap.values()].filter((f) => f.parentId === fid);
+    if (!targets.length) continue;
+    let img = covers.get(fid) || null;
+    if (!img && lookups < 8) {
+      lookups += 1;
+      try {
+        const kids = await drive.listChildren(fid);
+        img = kids.find((k) => isImage(k)) || null;
+      } catch {}
+    }
+    if (!img) continue;
+    rememberFolderCover(fid, img.id);
+    for (const f of targets) {
+      f.folderCoverId = img.id;
+      if (img.thumbnailLink) f.folderCover = coverUrlOf(img);
+    }
+  }
+
+  const tree = {
+    root: { id: rootId, name: 'NIJI VOICE', parentId: null, driveId: driveIdInTree({ folders: [...folderMap.values()], files: [...fileMap.values()] }) },
+    folders: [...folderMap.values()],
+    files: [...fileMap.values()],
+  };
+  enrich(tree);
+  saveTreeCache(tree);
+  if (state.folderId && state.folderId !== rootId && !state.folderMap.has(state.folderId)) state.folderId = rootId;
+  return { added: addedFiles, folders: addedFolders, total: items.length };
+}
+
 async function refresh(manual = false) {
   state.loading = true;
   renderHeader();
+  const prevSyncAt = manual ? (loadChangeState()?.savedAt || 0) : 0;
   if (manual) {
     // 새로 올린 커버를 다시 찾도록 '없음' 기억을 비운다
     try {
@@ -6851,12 +7026,20 @@ async function refresh(manual = false) {
     } catch {}
   }
   try {
-    const result = await loadTree({
+    let result = await loadTree({
       onProgress: ({ done }) => setConnText(`불러오는 중… (${done})`),
     });
     let extraAdded = 0;
     if (manual) {
+      // 증분이 놓친 것을 두 겹으로 확인한다 — 통합 목차, 그리고 '마지막 동기화 이후' 시간 기준 조회
       extraAdded = await pullMissingFromIndex();
+      const recent = await pullRecentFromDrive({ since: prevSyncAt });
+      if (recent.full) {
+        // 바뀐 게 너무 많다 — 폴더를 도는 전체 스캔 한 번이 더 싸다
+        result = await loadTree({ onProgress: ({ done }) => setConnText(`불러오는 중… (${done})`) });
+      } else {
+        extraAdded += recent.added || 0;
+      }
     }
     await shared.load();
     syncProfileFromGoogle();
@@ -6892,8 +7075,8 @@ function bindPullToRefresh() {
   const ptr = $('#ptr');
   if (!sc || !ptr) return;
   const label = ptr.querySelector('.ptr-t');
-  const TH = 48;          // 이만큼 당기면 놓아서 새로고침
-  const MAX = 88;
+  const TH = 46;          // 이만큼 당기면 놓아서 새로고침
+  const MAX = 96;
   const atTop = () => sc.scrollTop <= 2;
   let startX = 0, startY = 0;
   let tracking = false;   // 손가락이 닿아 방향을 재는 중
@@ -6902,11 +7085,14 @@ function bindPullToRefresh() {
 
   const render = () => {
     const p = Math.min(dist / TH, 1);
-    ptr.style.opacity = String(p);
-    ptr.style.transform = `translateY(${Math.min(dist, 62)}px)`;
+    // .ptr은 스크롤 영역 위쪽에 있어 그대로 두면 잘려 안 보인다 — 당긴 만큼 끌어내려 보이게 한다
+    ptr.style.opacity = String(Math.min(Math.max((dist - 4) / 16, 0), 1));
+    ptr.style.transform = `translateY(${Math.min(dist, 78) - 52}px)`;
     ptr.style.setProperty('--p', String(p));
-    ptr.classList.toggle('is-ready', dist >= TH);
-    if (!busy) label.textContent = dist >= TH ? '놓아서 새로고침' : '당겨서 새로고침';
+    const ready = dist >= TH;
+    if (ready && !ptr.classList.contains('is-ready')) { try { navigator.vibrate?.(8); } catch {} }
+    ptr.classList.toggle('is-ready', ready);
+    if (!busy) label.textContent = ready ? '놓아서 새로고침' : '당겨서 새로고침';
   };
   const reset = () => {
     ptr.style.opacity = '';
@@ -6937,7 +7123,7 @@ function bindPullToRefresh() {
     if (!atTop()) { pulling = false; tracking = false; reset(); return; }
     // iOS가 이 손짓을 스크롤로 가져가면 touchcancel이 와서 새로고침이 걸리지 않는다 — 첫 move부터 막는다
     if (e.cancelable) e.preventDefault();
-    dist = Math.min(Math.max(dy, 0) * 0.7, MAX);
+    dist = Math.min(Math.max(dy, 0) * 0.8, MAX);
     render();
   };
 
@@ -6949,12 +7135,13 @@ function bindPullToRefresh() {
     busy = true;
     ptr.classList.add('is-busy');
     ptr.style.opacity = '1';
-    ptr.style.transform = 'translateY(14px)';
+    ptr.style.transform = 'translateY(0px)';
     label.textContent = '새로고침 중…';
     try {
       await refreshCurrentView();
-    } catch (_) {
-      /* 새로고침 실패 안내는 refreshCurrentView/refresh가 이미 띄운다 */
+    } catch (e) {
+      // 여기서 조용히 삼키면 '스와이프했는데 아무 일도 안 일어남'이 된다 — 원인은 남긴다
+      console.warn('[pull] 새로고침 실패', e);
     } finally {
       busy = false;
       reset();

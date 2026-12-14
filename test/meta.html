@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8" /><title>meta merge test</title><base href="../" /></head>
+<body>
+<pre id="out">running…</pre>
+<script type="module">
+import { SharedMeta } from './js/drive.js';
+
+const results = [];
+const check = (name, ok, extra = '') => results.push([name, !!ok, extra]);
+
+try {
+
+class FakeDrive {
+  constructor() {
+    this.connected = true;
+    this.token = 'fake';
+    this.remote = { version: 1, updatedAt: '', tags: {}, notes: {}, durations: {}, transcripts: {}, profiles: {} };
+    this.writes = 0;
+  }
+  async findChildByName() { return { id: 'META', name: '_niji_voice_meta.json', modifiedTime: 'x' }; }
+  async getText() { return JSON.stringify(this.remote); }
+  async createJsonFile(folderId, name, text) { this.remote = JSON.parse(text); this.writes += 1; return { id: 'META', modifiedTime: 'y' }; }
+  async updateJsonFile(id, text) { this.remote = JSON.parse(text); this.writes += 1; return { id: 'META', modifiedTime: 'y' }; }
+}
+
+const drive = new FakeDrive();
+drive.remote.notes['F1'] = [{
+  id: 'n1', author: '테스터', authorEmail: 'tester@example.com',
+  text: '원래 메모', t: 12.5, createdAt: '2026-12-14T08:00:00.000Z',
+}];
+
+const meta = new SharedMeta(drive, 'ROOT');
+await meta.load();
+check('메모를 먼저 읽었다', (meta.data.notes.F1 || []).length === 1);
+
+// 1) 원격에 이미 있는 메모에 답글 → flush 뒤에도 남아야 한다
+await meta.addReply('F1', 'n1', { author: '테스터', authorEmail: 'tester@example.com', text: '첫 답글' });
+let replies = meta.data.notes.F1[0].replies || [];
+check('답글이 남았다 (원격에 같은 메모가 있어도)', replies.length === 1 && replies[0].text === '첫 답글', JSON.stringify(drive.remote.notes.F1[0].replies || []));
+check('원격 파일에도 답글이 저장됐다', ((drive.remote.notes.F1[0].replies) || []).length === 1);
+
+// 2) 두 번째 답글
+await meta.addReply('F1', 'n1', { author: '테스터', authorEmail: 'tester@example.com', text: '둘째 답글' });
+replies = meta.data.notes.F1[0].replies || [];
+check('답글 두 개가 시간순으로 남았다', replies.length === 2 && replies[1].text === '둘째 답글');
+
+// 3) 삭제 → flush 뒤에도 지워진 채여야 한다
+const firstId = replies[0].id;
+await meta.removeReply('F1', 'n1', firstId, { by: '테스터', byEmail: 'tester@example.com' });
+replies = meta.data.notes.F1[0].replies || [];
+check('지운 답글이 사라졌다', replies.length === 1 && replies[0].id !== firstId);
+await meta.flush();
+replies = meta.data.notes.F1[0].replies || [];
+check('flush 뒤에도 지운 답글이 안 돌아왔다', replies.length === 1 && replies[0].id !== firstId);
+
+// 4) 다른 기기가 같은 답글을 원격에 다시 넣어도 되살아나지 않는다
+drive.remote.notes.F1[0].replies = [...(drive.remote.notes.F1[0].replies || []), { id: firstId, author: '테스터', text: '되살아난 답글', createdAt: '2026-12-14T08:00:10.000Z' }];
+await meta.flush();
+replies = meta.data.notes.F1[0].replies || [];
+check('지운 답글은 병합으로 되살아나지 않는다', !replies.some((r) => r.id === firstId));
+
+// 5) 다른 사람이 단 답글은 지울 수 없다
+drive.remote.notes.F1[0].replies = [...(drive.remote.notes.F1[0].replies || []), { id: 'r_other', author: '다른사람', authorEmail: 'other@example.com', text: '남이 쓴 답글', createdAt: '2026-12-14T08:05:00.000Z' }];
+await meta.flush();
+let blocked = false;
+try { await meta.removeReply('F1', 'n1', 'r_other', { by: '테스터', byEmail: 'tester@example.com' }); } catch (e) { blocked = e.code === 'not_owner'; }
+check('남의 답글은 지울 수 없다', blocked);
+check('남의 답글은 그대로 남아 있다', (meta.data.notes.F1[0].replies || []).some((r) => r.id === 'r_other'));
+
+document.querySelector('#out').textContent = JSON.stringify({ results, failed: results.filter((r) => !r[1]).length }, null, 1);
+window.__result = { results, failed: results.filter((r) => !r[1]).length };
+} catch (e) {
+  results.push(['예외 없이 끝났다', false, String((e && e.stack) || e).slice(0, 400)]);
+  window.__result = { results, failed: results.filter((r) => !r[1]).length };
+  document.querySelector('#out').textContent = JSON.stringify(window.__result, null, 1);
+}
+</script>
+</body>
+</html>
