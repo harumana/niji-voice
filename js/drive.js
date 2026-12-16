@@ -431,6 +431,24 @@ export class Drive {
     return out;
   }
 
+  /**
+   * 개인 드라이브의 개인 폴더(내 하트곡)를 이름으로 찾는다.
+   * 폴더 ID를 저장소(공개 레포)에 남기지 않으려고 이름으로 찾는다 — 부르는 쪽이 본인 계정일 때만 부른다.
+   */
+  async findHeartFolder(name) {
+    const safe = String(name || '').replace(/'/g, "\\'");
+    const query = qs({
+      q: `name = '${safe}' and mimeType = '${FOLDER_MIME}' and trashed = false`,
+      fields: 'files(id,name,driveId,parents,ownedByMe,modifiedTime)',
+      pageSize: '20',
+      corpora: 'user',
+    });
+    const res = await this.raw(`${API}/files?${query}`);
+    const json = await res.json();
+    const list = json.files || [];
+    return list.find((f) => f.ownedByMe) || list[0] || null;
+  }
+
   async findFolderByName(name) {
     const query = qs({
       q: `name = '${name.replace(/'/g, "\\'")}' and mimeType = '${FOLDER_MIME}' and trashed = false`,

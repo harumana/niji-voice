@@ -600,6 +600,8 @@ const state = {
   openFilters: new Set(),
   filterBarOpen: false,
   offlineOnly: false,
+  scope: 'voice',                               // 전체 화면: 'voice' 전체 보이스 / 'heart' 내 하트곡
+  heart: { folderId: '', at: 0, count: 0 },     // 내 하트곡(개인 폴더) 상태
   folderMode: 'collection',
   collectionLiver: null,
   collectionAxis: 'liver',
@@ -626,6 +628,108 @@ const priv = new PrivateNotes(drive, currentUserEmail);
 const parsedCache = new Map();   // fileId -> {title, artist, album, year, lyrics, coverUrl, coverType}
 const offlineIds = new Set();
 let player = null;
+
+/* ─────────────────── 내 하트곡 (본인 계정 전용 개인 폴더) ───────────────────
+   아카이브에서 하트를 누른 곡을 개인 드라이브의 `내 하트곡` 폴더에서만 읽어 온다.
+   - 폴더 ID는 공개 레포에 적지 않고 이름으로 찾는다.
+   - 본인 계정(dmgmd2369)일 때만 조회하고, 다른 계정에서는 아예 요청하지 않는다.
+   - 공유 목차(_niji_voice_index.json)·공유 메모·공유 태그에는 절대 쓰지 않는다. */
+const HEART_FOLDER_NAME = '내 하트곡';
+const HEART_EMAILS = ['dmgmd2369@gmail.com', 'dmgmd2369@hufs-gsuite.kr'];
+const isHeartAccount = () => HEART_EMAILS.includes(String(drive?.hint || personal.lastEmail || '').trim().toLowerCase());
+const heartCacheKey = () => `niji.heart.${currentUserEmail() || 'none'}`;
+const isHeartFile = (f) => !!f?.personal;
+const heartCache = { folderId: '', at: 0, files: [] };
+
+function readHeartCache() {
+  const c = loadJSON(heartCacheKey(), null);
+  if (!c || !Array.isArray(c.files)) return { folderId: '', at: 0, files: [] };
+  return { folderId: c.folderId || '', at: Number(c.at) || 0, files: c.files.filter((f) => f && f.id) };
+}
+
+function heartFileOf(item, folderId) {
+  return {
+    id: item.id,
+    name: item.name || '',
+    size: Number(item.size || 0),
+    createdTime: item.createdTime || '',
+    modifiedTime: item.modifiedTime || '',
+    parentId: folderId || item.parentId || '',
+    driveId: item.driveId || null,
+    folderCover: null,
+    folderCoverId: null,
+    personal: true,
+    path: [HEART_FOLDER_NAME],
+    liver: HEART_FOLDER_NAME,
+    notLiver: true,
+    year: '',
+  };
+}
+
+/** 개인 하트곡만 목록에서 걷어내고, 받아 둔 하트곡을 뒤에 붙인다 */
+function applyHeartSongs(folderId, items, at = 0) {
+  const files = (items || []).filter((f) => f && f.id).map((f) => heartFileOf(f, folderId));
+  heartCache.folderId = folderId || '';
+  heartCache.at = Number(at) || 0;
+  heartCache.files = files;
+  state.files = state.files.filter((f) => !f.personal);
+  if (files.length) state.files = [...state.files, ...files];
+  state.heart = { folderId: heartCache.folderId, at: heartCache.at, count: files.length };
+  if (!files.length && state.scope === 'heart') state.scope = 'voice';
+  return files.length;
+}
+
+/** 캐시로 먼저 그리고, 드라이브가 붙어 있으면 개인 폴더를 다시 훑는다 */
+async function loadHeartSongs({ scan = true } = {}) {
+  if (!isHeartAccount()) {
+    applyHeartSongs('', [], 0);
+    return 0;
+  }
+  const cached = readHeartCache();
+  applyHeartSongs(cached.folderId, cached.files, cached.at);
+  if (!scan || !drive.connected) return heartCache.files.length;
+  try {
+    const folder = await drive.findHeartFolder(HEART_FOLDER_NAME);
+    if (!folder) { applyHeartSongs('', [], 0); return 0; }
+    const kids = await drive.listChildren(folder.id);
+    const items = kids.filter((f) => isAudio(f)).map((f) => ({
+      id: f.id,
+      name: f.name,
+      size: f.size,
+      createdTime: f.createdTime,
+      modifiedTime: f.modifiedTime,
+      driveId: f.driveId || null,
+    }));
+    const at = Date.now();
+    saveJSON(heartCacheKey(), { folderId: folder.id, at, files: items });
+    return applyHeartSongs(folder.id, items, at);
+  } catch (e) {
+    logError('heart', e);
+    return heartCache.files.length;
+  }
+}
+
+/** 전체 화면 목록 위 — 전체 보이스 / 내 하트곡 전환 (하트곡이 있을 때만, 목록 머리 오른쪽에 붙는다) */
+function heartScopeChips() {
+  const n = state.heart.count || 0;
+  if (!n) return '';
+  const on = state.scope === 'heart';
+  return `<span class="listhead-acts">
+    <button type="button" class="mini ${on ? '' : 'has-content'}" data-act="heart-scope" data-scope="voice">전체</button>
+    <button type="button" class="mini ${on ? 'has-content' : ''}" data-act="heart-scope" data-scope="heart">💗 하트곡 ${n}</button>
+  </span>`;
+}
+
+/** 모아보기 맨 위 — 내 하트곡으로 바로 들어가는 줄 */
+function heartHomeHTML() {
+  const n = state.heart.count || 0;
+  if (!n) return '';
+  return `<button type="button" class="heart-home" data-act="open-heart">
+    <span class="hh-ico">💗</span>
+    <span class="hh-txt"><b>내 하트곡</b><i>${n}곡 · 나만 보기</i></span>
+    <svg><use href="#i-chevron"/></svg>
+  </button>`;
+}
 
 
 /* ─────────────────────────── data loading ─────────────────────────── */
@@ -772,6 +876,7 @@ async function loadLive({ interactive = false, silent = false } = {}) {
     await refreshOfflineIds();
     await primeCache();
     await mergeOfflineIntoLibrary();
+    await loadHeartSongs();
     renderAll();
     lastMetaRefresh = Date.now();
     if (!silent) toast(`${state.files.length}개 파일을 불러왔어요`);
@@ -817,6 +922,11 @@ function startFromCache(cached) {
   meta.onChange(() => saveMetaCache(meta.data));
   shared = meta;
   enrich({ root: cached.root, folders: cached.folders || [], files: cached.files || [] });
+  // 개인 하트곡은 목록 캐시와 따로 — 본인 계정일 때만 바로 붙인다
+  if (isHeartAccount()) {
+    const hc = readHeartCache();
+    applyHeartSongs(hc.folderId, hc.files, hc.at);
+  }
   state.folderId = cached.root.id;
   renderAll();
   // 보이스 드라마 같은 분류 폴더의 태그도 미리 읽어 둔다 (모아보기에서 바로 보이게)
@@ -838,6 +948,7 @@ async function syncQuietly() {
     lastMetaRefresh = Date.now();
     saveMetaCache(shared?.data);
     await mergeOfflineIntoLibrary();
+    await loadHeartSongs();
     state.fromCache = false;
     state.cachedAt = Date.now();
     if (before !== treeSignature()) renderAll();
@@ -1332,6 +1443,7 @@ function offlineMetaOf(f) {
     createdTime: f.createdTime || '', modifiedTime: f.modifiedTime || '',
     path: Array.isArray(f.path) ? f.path : [],
     liver: f.liver || '', year: f.year || '', seriesKey: f.seriesKey || '',
+    personal: !!f.personal,
   };
 }
 
@@ -1382,6 +1494,7 @@ function filteredFiles() {
   if (year.size) list = list.filter((f) => f.year && year.has(f.year));
   if (liver.size) list = list.filter((f) => liversOf(f).concat(unitsOf(f)).some((l) => liver.has(l)));
   if (tag.size) list = list.filter((f) => { const ts = tagsOf(f); return [...tag].every((t) => ts.includes(t)); });
+  if (state.scope === 'heart') list = list.filter((f) => isHeartFile(f));
   if (state.offlineOnly) list = list.filter((f) => offlineIds.has(f.id));
   return list;
 }
@@ -1723,8 +1836,10 @@ function cardHTML(f, { playlist = false } = {}) {
   const cover = coverInfoFor(f)?.thumb || '';
 
   const meta = [];
+  const heart = isHeartFile(f);
   const liverShort = (f.liver || '').replace(/\s*\([^)]*\)\s*$/, '');
-  if (liverShort) meta.push(`<span>${esc(liverShort)}</span>`);
+  if (heart) meta.push('<span class="hb">💗 내 하트곡</span>');
+  else if (liverShort) meta.push(`<span>${esc(liverShort)}</span>`);
   const albumName = parsed?.album || '';
   if (albumName) meta.push(`<span>${esc(albumName)}</span>`);
   else if (f.year) meta.push(`<span>${esc(f.year)}</span>`);
@@ -1801,7 +1916,8 @@ function renderListInner() {
   foot.innerHTML = '';
   renderTabs();
   // 전체 보기에서도 모아보기처럼 보기 방식 토글을 윗줄에 올린다
-  if (state.view === 'all' && ax) ax.innerHTML = folderToggleInline();
+  // 전체 보기에서도 모아보기처럼 보기 방식 토글을 윗줄에 올린다 (하트곡은 평면 목록이라 숨긴다)
+  if (state.view === 'all' && ax) ax.innerHTML = state.scope === 'heart' ? '' : folderToggleInline();
 
   if (state.view === 'playlists') return renderPlaylists();
   if (state.view === 'folders') return renderCollection();
@@ -1829,10 +1945,11 @@ function renderListInner() {
 
   const sortLabel = SORT_LABELS[state.sort] || SORT_LABELS.recent;
   const summary = filterSummary();
-  area.innerHTML = listHead(
-    `${files.length}개 파일${summary ? ` · ${esc(summary)}` : ''} · ${sortLabel}`,
-    ''
-  ) + files.map((f) => cardHTML(f)).join('');
+  const listLabel = state.scope === 'heart'
+    ? `💗 내 하트곡 ${files.length}곡${sortLabel ? ` · ${sortLabel}` : ''}`
+    : `${files.length}개 파일${summary ? ` · ${esc(summary)}` : ''} · ${sortLabel}`;
+  area.innerHTML = listHead(listLabel, heartScopeChips())
+    + files.map((f) => cardHTML(f)).join('');
   foot.textContent = '';
 }
 
@@ -2155,9 +2272,11 @@ function collectLivers() {
   // 개인 보이스 폴더에 실제 파일이 1개라도 있는 라이버만 목록에 남긴다
   const personalLivers = new Set();
   for (const f of state.files) {
+    if (f.personal) continue;
     if (!f.notLiver && f.liver && isLiverName(liverKey(f.liver))) personalLivers.add(f.liver);
   }
   for (const f of state.files) {
+    if (f.personal) continue;
     for (const liver of liversOf(f)) {
       if (isCategory(liver) && !units.has(liver)) continue;   // 보이스 드라마 폴더는 라이버가 아니다
       if (!units.has(liver) && !personalLivers.has(liver)) continue;   // 개인 보이스가 없는 라이버는 숨긴다
@@ -2423,6 +2542,7 @@ function participantsOf(f) {
 /** 이 파일이 들어가는 라이버들 — 태그에 적힌 참여 라이버 → 폴더·파일명 → 분류 폴더 순서로 찾는다 */
 function liversOf(f) {
   if (!f) return [];
+  if (f.personal) return [];   // 내 하트곡은 라이버 보이스가 아니다
   const own = f.liver || '기타';
   if (isLiverName(liverKey(own))) return [own];
   if (f._liverTried) return f._livers || [own];
@@ -2461,6 +2581,7 @@ function buildIndexData() {
   const table = collectUnits();
   const rows = [];
   for (const f of state.files) {
+    if (f.personal) continue;   // 내 하트곡은 공유 목차에 넣지 않는다
     const p = parsedCache.get(f.id) || {};
     const units = unitsOf(f);
     const basis = units.length ? ((table.get(units[0]) || {}).basis || 'tag') : 'none';
@@ -2655,6 +2776,7 @@ function collectUnits() {
     if (rank(basis) < rank(cur.basis)) cur.basis = basis;
   };
   for (const f of state.files) {
+    if (f.personal) continue;   // 개인 하트곡은 유닛 판정 대상이 아니다
     const p = parsedCache.get(f.id) || {};
     const group = isGroupVoiceFile(f, p) || !!f.notLiver
       || (Array.isArray(f?.path) ? f.path : []).some((s) => /ボイスドラマ|보이스\s*드라마|voice\s*drama/i.test(String(s || '')));
@@ -2874,6 +2996,7 @@ function themeOf(f) {
 function themeIndex() {
   const map = new Map();
   for (const f of filteredFiles()) {
+    if (f.personal) continue;
     for (const t of themeOf(f)) {
       if (!map.has(t)) map.set(t, []);
       map.get(t).push(f);
@@ -2909,7 +3032,7 @@ function sortThemeTracks(list) {
 
 function renderThemeDetail(tag) {
   const area = $('#listArea');
-  const files = filteredFiles().filter((f) => themeOf(f).includes(tag));
+  const files = filteredFiles().filter((f) => !f.personal && themeOf(f).includes(tag));
   if (!files.length) {
     if (!filterSummary()) { state.openTheme = null; return renderCollection(); }
     area.innerHTML = `<div class="sd-bar"><button type="button" class="sd-ico back" data-act="close-theme" aria-label="뒤로"><svg><use href="#i-chevron"/></svg></button></div>`
@@ -2996,8 +3119,9 @@ function renderCollection() {
     if (state.openTheme) return renderThemeDetail(state.openTheme);
     return renderThemeIndex();
   }
-  const all = state.files;
-  if (!all.length) {
+  const all = state.files.filter((f) => !f.personal);
+  const heartCount = state.heart.count || 0;
+  if (!all.length && !heartCount) {
     $('#axisSlot').innerHTML = axisBar();
     area.innerHTML = emptyHTML({ icon: '📂', title: '아직 보이스가 없어요', desc: '드라이브를 연결하면 라이버·연도별로 모아 보여드려요.' });
     return;
@@ -3005,7 +3129,7 @@ function renderCollection() {
 
   const livers = displayLivers();
   // 태그를 아직 못 읽어 라이버를 하나도 모르는 순간엔 터뜨리지 말고 기다린다
-  if (!livers.length) {
+  if (!livers.length && !heartCount) {
     $("#axisSlot").innerHTML = axisBar();
     area.innerHTML = emptyHTML({
       icon: "⏳", title: "라이버를 아직 못 읽었어요",
@@ -3016,6 +3140,17 @@ function renderCollection() {
   }
   const single = true;
   if (livers.length) state.collectionLiver = livers[0][0];
+
+  // 하트곡만 있고 라이버 보이스를 아직 못 읽은 순간 — 라이버 칸 없이 하트곡 바로가기만 보여 준다
+  if (!livers.length) {
+    $("#axisSlot").innerHTML = axisBar();
+    area.innerHTML = filterChipHTML() + heartHomeHTML() + emptyHTML({
+      icon: '🎧', title: '아직 보이스가 없어요',
+      desc: '드라이브 목록을 불러오면 여기에 라이버·연도별로 모아 보여드려요.',
+    });
+    $('#listFoot').textContent = '';
+    return;
+  }
 
   const groupsFor = (liver) => collectionGroups(liver);
   const flat = livers.flatMap(([liver]) => groupsFor(liver).groups);
@@ -3069,7 +3204,7 @@ function renderCollection() {
     scanCategoryLivers();
     return;
   }
-  area.innerHTML = chip + favLiverStrip(cur) + head + favBlock + sections;
+  area.innerHTML = chip + heartHomeHTML() + favLiverStrip(cur) + head + favBlock + sections;
   $('#listFoot').textContent = '';
   prefetchSeriesCovers(flat);
   queueVisibleCovers();
@@ -4032,7 +4167,7 @@ function updatePlayerUI(st) {
     const dur = st.duration || p.duration || shared?.data?.durations?.[cur.id] || 0;
     setSeek(st.currentTime, dur || 0, false);
     if (dur > 0 && shared && st.duration > 0 && Math.abs((shared.data.durations?.[cur.id] || 0) - st.duration) > 1) {
-      shared.setDuration?.(cur.id, st.duration);
+      if (!isHeartFile(cur)) shared.setDuration?.(cur.id, st.duration);
     }
   }
 
@@ -4412,6 +4547,11 @@ function openSettings() {
               <p class="hint" id="indexState" style="margin:2px 0 0">${indexState.error ? `마지막 자동 갱신 실패: ${esc(indexState.error)}` : indexState.at ? `자동 갱신 ${esc(fmtDate(indexState.at))} · +${indexState.added} / ~${indexState.changed} / -${indexState.removed}` : '새로고침하면 바뀐 부분만 자동으로 반영해요'}</p>
               <p class="hint">드라이브에 <b>${INDEX_NAME}</b> 로 저장돼요. 폴더·작품·트랙·유닛·참여 라이버·태그 누락을 담아요.</p>
             </div>
+            ${state.heart.count ? `<div class="field">
+              <label>내 하트곡</label>
+              <span class="set-hint" style="margin:0;display:block">${state.heart.count}곡 · 나만 보기${state.heart.at ? ` · ${esc(fmtDate(new Date(state.heart.at).toISOString()))} 확인` : ''}</span>
+              <p class="hint">개인 드라이브의 <b>${HEART_FOLDER_NAME}</b> 폴더만 읽어요. 공유 목차·공유 메모·자막에는 들어가지 않고, 다른 계정으로 로그인하면 아예 보이지 않아요.</p>
+            </div>` : ''}
             <div class="field">
               <label>유닛 진단</label>
               <button class="mini" data-act="unit-diag">인식된 유닛 보기</button>
@@ -4701,8 +4841,14 @@ function openNickname() {
 
 /* tags */
 function openTagSheet(fileIds) {
+  // 내 하트곡은 공유 태그 파일에 쓰지 않는다 — 개인 폴더 정보만으로 구분된다
+  const ids = (Array.isArray(fileIds) ? fileIds : [fileIds]).filter((id) => {
+    const f = fileById(id);
+    if (isHeartFile(f)) { toast('내 하트곡에는 태그를 붙이지 않아요.', { err: true }); return false; }
+    return true;
+  });
+  if (!ids.length) return;
   ui.sheet = 'tag';
-  const ids = Array.isArray(fileIds) ? fileIds : [fileIds];
   const existing = new Set();
   for (const id of ids) for (const t of shared.tagsOf(id)) existing.add(t);
   const autoSet = new Set();
@@ -4764,20 +4910,20 @@ function openMemoSheet(file) {
   ui.sheetFile = file.id;
   const notes = combinedNotesOf(file.id);
   const t = player?.current?.id === file.id ? player.audio.currentTime || 0 : 0;
-  const privOn = isMemoPrivate();
+  const privOn = isMemoPrivate() || isHeartFile(file);
   const body = openSheet('타임스탬프 메모', `
     <div class="note" style="margin-bottom:4px">${esc(displayName(file.name))}</div>
     <div class="field">
       <div class="row" style="align-items:center;justify-content:space-between;margin-bottom:6px">
         <label style="margin:0">메모 남기기</label>
-        <button type="button" class="chip ${privOn ? 'is-on' : ''}" data-act="toggle-memo-priv" id="sheetMemoPriv">${privOn ? '🔒 나만 보기' : '🌐 공유 메모'}</button>
+        ${isHeartFile(file) ? '<span class="chip is-on">🔒 내 하트곡</span>' : `<button type="button" class="chip ${privOn ? 'is-on' : ''}" data-act="toggle-memo-priv" id="sheetMemoPriv">${privOn ? '🔒 나만 보기' : '🌐 공유 메모'}</button>`}
       </div>
       <div class="row" style="align-items:center;gap:8px">
         <button class="chip" data-act="stamp" title="현재 재생 위치">${fmtTime(t)}</button>
         <input type="text" id="memoInput" placeholder="이 지점에 대한 메모…" maxlength="200" style="flex:1 1 auto;padding:11px 12px;border-radius:12px;border:1px solid var(--line);background:var(--surface-2)" />
         <button class="chip is-on" data-act="add-memo">남기기</button>
       </div>
-      <p class="hint" id="sheetMemoHint">${privOn ? '내 구글 드라이브에만 저장돼 나만 볼 수 있어요.' : '공유 드라이브에 저장돼 함께 볼 수 있어요.'}</p>
+      <p class="hint" id="sheetMemoHint">${isHeartFile(file) ? '내 하트곡 메모는 나만 보기로 저장돼요.' : privOn ? '내 구글 드라이브에만 저장돼 나만 볼 수 있어요.' : '공유 드라이브에 저장돼 함께 볼 수 있어요.'}</p>
     </div>
     <div class="taglist" id="memoList">
       ${notes.length ? notes.map((n) => `
@@ -4822,7 +4968,7 @@ function openMemoSheet(file) {
         // keep the stamped time only for the playing file
       }
       const quote = noteQuoteAt(file.id, stamp);
-      if (isMemoPrivate()) {
+      if (isMemoPrivate() || isHeartFile(file)) {
         await priv.addNote(file.id, { text, t: stamp, quote });
         toast('나만 보는 메모를 남겼어요');
       } else {
@@ -4933,6 +5079,7 @@ function openLyricsSheet(file) {
       jumpTo(file, Number(b.dataset.t));
     }
     if (b.dataset.act === 'save-sub') {
+      if (isHeartFile(file)) { toast('내 하트곡은 자막을 저장하지 않아요.', { err: true }); return; }
       shared.setTranscript(file.id, {
         original: $('#trOrig')?.value || '',
         translated: $('#trTrans')?.value || '',
@@ -5012,7 +5159,7 @@ function updateStampUI() {
 
 /** 자막·대사 화면 아래에 붙는 한 줄 메모 입력 바 */
 function lyricMemoBarHTML(pin) {
-  const privOn = isMemoPrivate();
+  const privOn = isMemoPrivate() || isHeartFile(pin ? fileById(pin.fileId) : null);
   return `
     <div class="np-lyricbar">
       ${memoStampHTML(pin)}
@@ -5150,7 +5297,7 @@ function bindNoteSheet(body, file) {
       const t = raw === '' || raw == null ? null : Number(raw);
       if (inp) inp.value = '';
       const quote = noteQuoteAt(file.id, t);
-      if (isMemoPrivate()) {
+      if (isMemoPrivate() || isHeartFile(file)) {
         await priv.addNote(file.id, { text, t, quote });
         toast(t == null ? '나만 보는 메모를 남겼어요 (전체)' : '나만 보는 메모를 남겼어요');
       } else {
@@ -5859,7 +6006,7 @@ function openNowPlaying() {
       const raw = stampEl ? stampEl.dataset.t : '';
       const t = raw === '' || raw == null ? null : Number(raw); // '전체'면 t=null
       const quote = noteQuoteAt(file.id, t);
-      if (isMemoPrivate()) {
+      if (isMemoPrivate() || isHeartFile(file)) {
         await priv.addNote(file.id, { text, t, quote });
         toast(t == null ? '나만 보는 메모를 남겼어요 (전체)' : '나만 보는 메모를 남겼어요');
       } else {
@@ -7051,6 +7198,7 @@ async function refresh(manual = false) {
     await refreshOfflineIds();
     await primeCache();
     await mergeOfflineIntoLibrary();
+    await loadHeartSongs();
     renderAll();
     if (manual) {
       const n = (result.changed || 0) + extraAdded;
@@ -7318,6 +7466,32 @@ async function onListClick(e) {
     state.openTheme = null;
     if (state.folderMode === 'tree' && !state.folderId) state.folderId = state.rootId;
     renderList();
+    return;
+  }
+  if (act === 'heart-scope') {
+    const sc = action.dataset.scope === 'heart' ? 'heart' : 'voice';
+    if (sc === state.scope) return;
+    state.scope = sc;
+    if (sc === 'heart') {
+      state.view = 'all';
+      state.folderMode = 'flat';
+      state.openSeries = null;
+      state.openTheme = null;
+    }
+    renderAll();
+    const scroller = $('#scroller');
+    if (scroller) scroller.scrollTo({ top: 0 });
+    return;
+  }
+  if (act === 'open-heart') {
+    state.view = 'all';
+    state.scope = 'heart';
+    state.folderMode = 'flat';
+    state.openSeries = null;
+    state.openTheme = null;
+    renderAll();
+    const scroller = $('#scroller');
+    if (scroller) scroller.scrollTo({ top: 0, behavior: 'smooth' });
     return;
   }
   if (act === 'tile') {
