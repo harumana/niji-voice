@@ -25,6 +25,7 @@ export class Player {
     this.ab = { a: null, b: null };
     this.sleep = { mode: null, endsAt: null };
     this.loading = false;
+    this.loadingProgress = null;
     this.loaded = false;
     this.rate = 1;
     this._objectUrl = null;
@@ -32,14 +33,14 @@ export class Player {
     this._token = 0;
     this._sleepTimer = null;
 
-    this.audio.addEventListener('play', () => { this.isPlaying = true; this._mediaState(); this.emit(); });
-    this.audio.addEventListener('pause', () => { this.isPlaying = false; this._mediaState(); this.emit(); });
+    this.audio.addEventListener('play', () => { if (!this.loaded) return; this.isPlaying = true; this._mediaState(); this.emit(); });
+    this.audio.addEventListener('pause', () => { if (!this.loaded) return; this.isPlaying = false; this._mediaState(); this.emit(); });
     this.audio.addEventListener('timeupdate', () => this._tick());
     this.audio.addEventListener('durationchange', () => this.emit());
     this.audio.addEventListener('ended', () => this._ended());
     this.audio.addEventListener('loadedmetadata', () => { this._mediaMeta(); this.emit(); });
     this.audio.addEventListener('error', () => {
-      if (this.audio.src) this.onError(new Error('이 파일을 재생하지 못했어요.'));
+      if (this.loaded && this.audio.src) this.onError(new Error('이 파일을 재생하지 못했어요.'));
     });
     this._setupMediaSession();
   }
@@ -49,6 +50,7 @@ export class Player {
       current: this.current,
       isPlaying: this.isPlaying,
       loading: this.loading,
+      loadingProgress: this.loadingProgress,
       currentTime: this.audio.currentTime || 0,
       duration: Number.isFinite(this.audio.duration) ? this.audio.duration : 0,
       ab: { ...this.ab },
@@ -114,15 +116,23 @@ export class Player {
     if (!file) return;
     const token = ++this._token;
     this.current = file;
+    this.loaded = false;
     this.loading = true;
+    this.loadingProgress = null;
+    this.isPlaying = false;
     this.emit();
 
     let resolved;
     try {
-      resolved = await this.resolve(file);
+      resolved = await this.resolve(file, (prog) => {
+        if (token !== this._token) return;
+        this.loadingProgress = prog;
+        this.emit();
+      });
     } catch (e) {
       if (token !== this._token) return;
       this.loading = false;
+      this.loadingProgress = null;
       this.emit();
       this.onError(e);
       return;
@@ -140,6 +150,7 @@ export class Player {
     this._parsed = resolved.parsed || null;
     this.ab = { a: null, b: null };
     this.loading = false;
+    this.loadingProgress = null;
     this._mediaMeta();
 
     // 시작 지점 — 명시한 자리(타임스탬프 이동)가 있으면 그곳, 없으면 저장해 둔 이어 듣기 자리
@@ -157,8 +168,12 @@ export class Player {
       try {
         await this.audio.play();
       } catch (e) {
-        // Autoplay blocked or the URL expired — surfacing is enough here.
         this.isPlaying = false;
+        if (e?.name === 'NotAllowedError') {
+          this.onError(new Error('재생 버튼을 한 번 더 눌러 주세요.'));
+        } else if (e?.name !== 'AbortError') {
+          this.onError(e);
+        }
       }
     }
     this.emit();
@@ -234,6 +249,7 @@ export class Player {
   }
 
   _ended() {
+    if (!this.loaded) return;
     const done = this.current;
     if (this.repeat === 'one') {
       try { this.onTrackEnd(done); } catch {}

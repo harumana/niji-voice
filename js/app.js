@@ -3903,7 +3903,7 @@ async function invalidateParsed(ids) {
 let activeResolveAbort = null;
 let activeProgressToast = null;
 
-async function resolveTrack(file) {
+async function resolveTrack(file, onProgress = null) {
   if (activeResolveAbort) { try { activeResolveAbort.abort(); } catch {} activeResolveAbort = null; }
   if (activeProgressToast) { try { activeProgressToast.done(); } catch {} activeProgressToast = null; }
 
@@ -3922,7 +3922,10 @@ async function resolveTrack(file) {
   }
 
   try {
-    const buf = await drive.download(file.id, { signal: ac.signal });
+    const buf = await drive.download(file.id, {
+      signal: ac.signal,
+      onProgress: onProgress ? ({ received, total }) => onProgress(total ? Math.min(100, Math.round((received / total) * 100)) : null) : undefined,
+    });
     const blob = new Blob([buf], { type: 'audio/mpeg' });
     return { url: URL.createObjectURL(blob), parsed: parsed || {} };
   } finally {
@@ -4183,7 +4186,7 @@ function updatePlayerUI(st) {
   const flags = $('#pFlags');
   if (flags) {
     const flagsHTML = [
-      st.loading ? '<span class="pflag">불러오는 중…</span>' : '',
+      st.loading ? `<span class="pflag">${st.loadingProgress != null ? `불러오는 중 ${st.loadingProgress}%` : '불러오는 중…'}</span>` : '',
       st.ab.a != null ? `<span class="pflag">A–B ${fmtTime(st.ab.a)} ~ ${st.ab.b != null ? fmtTime(st.ab.b) : '…'}<button data-act="ab-clear">✕</button></span>` : '',
       st.sleep.mode ? `<span class="pflag timer">${st.sleep.mode === 'track' ? '이 트랙 끝나면 정지' : '취침 ' + fmtLeft(st.sleep.endsAt)}<button data-act="sleep-clear">✕</button></span>` : '',
       cur && offlineIds.has(cur.id) ? '<span class="pflag">오프라인</span>' : '',
@@ -6073,7 +6076,7 @@ function updateNowSheet(st) {
     return;
   }
   const p = currentParsed(cur);
-  const eyebrow = liverShortOf(cur) || '지금 재생 중';
+  const eyebrow = isHeartFile(cur) ? '💗 내 하트곡' : (liverShortOf(cur) || '지금 재생 중');
   if (ui.sheet === 'now') {
     const titleEl = $('#sheetTitle');
     if (titleEl) titleEl.textContent = eyebrow;
@@ -6093,7 +6096,11 @@ function updateNowSheet(st) {
   const curEl = $('#npCur');
   if (curEl && !dragging) curEl.textContent = fmtTime(st.currentTime);
   const durEl = $('#npDur');
-  if (durEl && !dragging) durEl.textContent = dur ? '-' + fmtTime(Math.max(0, dur - st.currentTime)) : '-00:00';
+  if (durEl && !dragging) {
+    durEl.textContent = st.loading
+      ? (st.loadingProgress != null ? `불러오는 중 ${st.loadingProgress}%` : '불러오는 중…')
+      : (dur ? '-' + fmtTime(Math.max(0, dur - st.currentTime)) : '-00:00');
+  }
   const playUse = $('#npPlay use');
   if (playUse) playUse.setAttribute('href', st.isPlaying ? '#i-pause' : '#i-play');
   const sh = $('#npShuffle');
