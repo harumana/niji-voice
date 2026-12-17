@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 206;
+const APP_BUILD = 209;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -4428,6 +4428,11 @@ function closeSheet() {
 }
 
 /* settings */
+/** 이 앱의 주소 — 해시(#/track/…)는 빼고 사이트 주소만 */
+function appPageUrl() {
+  return location.origin + location.pathname;
+}
+
 function openSettings() {
   ui.sheet = 'settings';
   const isLive = state.mode === 'live';
@@ -4463,6 +4468,22 @@ function openSettings() {
           <div class="set-row">
             <div class="set-l"><b>닉네임</b><span>${esc(personal.nickname || '게스트')}${currentUserEmail() ? ` · ${esc(currentUserEmail())}` : ''}</span></div>
             <button class="mini" data-act="nick">변경</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="set-sec">
+        <div class="set-cap">앱 주소</div>
+        <p class="set-desc">사파리 같은 브라우저에서 이 화면을 그대로 열거나, 주소를 복사해 둘 수 있어요.</p>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-l"><b>외부 링크로 열기</b><span>새 창에서 같은 화면을 열어요.</span></div>
+            <a class="mini has-content" href="${esc(appPageUrl())}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">열기</a>
+          </div>
+          <div class="set-hr"></div>
+          <div class="set-row">
+            <div class="set-l"><b>앱 링크 복사</b><span>주소를 복사해 붙여넣어요.</span></div>
+            <button class="mini" data-act="copy-link">복사</button>
           </div>
         </div>
       </section>
@@ -4628,6 +4649,9 @@ function openSettings() {
     if (act === 'connect') connectFromUI();
     if (act === 'nick') { openNickname(); return; }
     if (act === 'save-settings') saveSettingsFromUI();
+    if (act === 'copy-link') {
+      copyText(appPageUrl()).then((ok) => toast(ok ? '앱 링크를 복사했어요' : '복사하지 못했어요. 주소를 길게 눌러 복사해 주세요.', { err: !ok }));
+    }
     if (act === 'detect') detectFolder();
     if (act === 'disconnect') {
       if (!confirm('이 기기에서 연결을 끊을까요? 드라이브의 파일은 지워지지 않아요.')) return;
