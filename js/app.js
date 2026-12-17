@@ -1,11 +1,11 @@
 /**
  * NIJI VOICE — app shell, views and wiring.
  */
-import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAME, FOLDER_MIME, isAudio, isImage, coverUrlOf } from './drive.js';
+import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAME, FOLDER_MIME, isAudio, isImage, coverUrlOf, safeUrl } from './drive.js';
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 209;
+const APP_BUILD = 210;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -254,9 +254,17 @@ const seriesPending = new Set();    // seriesKey being fetched
 function coverInfoFor(f) {
   if (!f) return null;
   const p = parsedCache.get(f.id);
-  if (p?.thumb || p?.coverUrl) return { thumb: p.thumb || p.coverUrl, full: p.coverUrl || p.thumb };
+  if (p?.thumb || p?.coverUrl) {
+    const thumb = safeUrl(p.thumb || p.coverUrl);
+    const full = safeUrl(p.coverUrl || p.thumb);
+    return (thumb || full) ? { thumb, full } : null;
+  }
   const s = seriesCover.get(seriesKeyOf(f));
-  if (s) return s;
+  if (s) {
+    const thumb = safeUrl(s.thumb);
+    const full = safeUrl(s.full);
+    return (thumb || full) ? { thumb, full } : null;
+  }
   return null;
 }
 
@@ -319,7 +327,25 @@ function loadJSON(key, fallback) {
 }
 
 function saveJSON(key, value) {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch (e) {
+    // 사용자 기록(설정·즐겨찾기·재생 위치 등)이 저장되지 않았는데 조용히 넘기면 유실된다
+    notifySaveFailure(e);
+    return false;
+  }
+}
+
+let saveFailureAt = 0;
+function notifySaveFailure(error) {
+  const at = Date.now();
+  if (at - saveFailureAt < 10000) return;   // 토스트가 쏟아지지 않게
+  saveFailureAt = at;
+  try {
+    toast('저장 공간이 부족해 기록을 저장하지 못했어요. 정리한 뒤 다시 시도해 주세요.', { err: true, ms: 4200 });
+  } catch {}
+  try { console.warn('save failed', error); } catch {}
 }
 
 const TREE_CACHE_V = 5;
@@ -1854,7 +1880,7 @@ function cardHTML(f, { playlist = false } = {}) {
   return `
   <article class="card ${playing ? 'is-playing' : ''} ${selected ? 'is-selected' : ''} ${state.selectMode ? 'is-selecting' : ''}" data-id="${esc(f.id)}">
     ${state.selectMode ? `<span class="card-sel">${selected ? '<svg><use href="#i-check"/></svg>' : ''}</span>` : ''}
-    <span class="cov" data-cover="${esc(f.id)}"${cover ? ' data-painted="1"' : ''}>${cover ? `<img src="${cover}" alt="" loading="lazy" decoding="async" />` : '<svg><use href="#i-mic"/></svg>'}</span>
+    <span class="cov" data-cover="${esc(f.id)}"${cover ? ' data-painted="1"' : ''}>${cover ? `<img src="${esc(cover)}" alt="" loading="lazy" decoding="async" />` : '<svg><use href="#i-mic"/></svg>'}</span>
     <div class="card-body" data-act="open">
       <div class="card-title"><span class="trk">${esc(trackNoFor(f))}</span>${esc(displayTitleOf(f, { short: true }))}</div>
       <div class="card-sub">
@@ -2234,14 +2260,14 @@ function pumpCovers() {
 function paintSeries(key) {
   const info = seriesCover.get(key);
   if (!info) return;
-  const url = info.thumb || info.full;
+  const url = safeUrl(info.thumb || info.full);
   if (!url) return;
   for (const el of $$('#listArea [data-cover]')) {
     if (el.dataset.painted === '1') continue;
     const f = fileById(el.dataset.cover);
     if (!f || seriesKeyOf(f) !== key) continue;
     el.dataset.painted = '1';
-    el.innerHTML = `<img src="${url}" alt="" loading="lazy" decoding="async" />`;
+    el.innerHTML = `<img src="${esc(url)}" alt="" loading="lazy" decoding="async" />`;
     const img = el.querySelector('img');
     if (img) img.addEventListener('error', () => {
       seriesCover.delete(key);
@@ -2861,7 +2887,7 @@ function seriesTileHTML(group) {
   const playing = group.files.some((f) => player?.current?.id === f.id);
   return `<button type="button" class="tile ${playing ? 'is-playing' : ''}" data-act="open-series" data-title="${esc(group.title)}" data-liver="${esc(group.liver || '')}" data-ids="${esc(group.files.map((f) => f.id).join(','))}">
     <span class="tile-cov">
-      <span class="cov-box" data-cover="${esc(coverFile ? coverFile.id : '')}"${cov ? ' data-painted="1"' : ''}>${cov ? `<img src="${cov.thumb || cov.full}" alt="" loading="lazy" decoding="async" />` : `<span class="cov-fallback">${esc((group.title || '?').trim().charAt(0))}</span>`}</span>
+      <span class="cov-box" data-cover="${esc(coverFile ? coverFile.id : '')}"${cov ? ' data-painted="1"' : ''}>${cov ? `<img src="${esc(cov.thumb || cov.full)}" alt="" loading="lazy" decoding="async" />` : `<span class="cov-fallback">${esc((group.title || '?').trim().charAt(0))}</span>`}</span>
       ${group.files.length > 1 ? `<span class="tile-badge">${group.files.length}</span>` : ''}
       <span class="tile-play"><svg><use href="${playing && player?.isPlaying ? '#i-pause' : '#i-play'}"/></svg></span>
     </span>
@@ -3012,7 +3038,7 @@ function themeTileHTML(tag, files) {
   const livers = [...new Set(files.flatMap((f) => liversOf(f)))];
   return `<button type="button" class="tile" data-act="open-theme" data-tag="${esc(tag)}">
     <span class="tile-cov">
-      <span class="cov-box" data-cover="${esc(rep.id)}"${cov ? ' data-painted="1"' : ''}>${cov ? `<img src="${cov.thumb || cov.full}" alt="" loading="lazy" decoding="async" />` : ''}</span>
+      <span class="cov-box" data-cover="${esc(rep.id)}"${cov ? ' data-painted="1"' : ''}>${cov ? `<img src="${esc(cov.thumb || cov.full)}" alt="" loading="lazy" decoding="async" />` : ''}</span>
       <span class="tile-badge">${files.length}</span>
     </span>
     <span class="tile-name">${esc(tag)}</span>
@@ -3253,7 +3279,7 @@ function renderSeriesDetail(groups) {
     <div class="sd-liver">${esc(liver)}</div>
     <div class="sd-art">
       <button type="button" class="sd-nav prev" data-act="series-move" data-dir="-1" aria-label="이전 시리즈" ${prev ? '' : 'disabled'}><svg><use href="#i-chevron"/></svg></button>
-      <span class="sd-cover" data-cover="${esc(coverFile.id)}"${cov ? ' data-painted="1"' : ''}>${cov ? `<img src="${cov.full || cov.thumb}" alt="" decoding="async" />` : ''}</span>
+      <span class="sd-cover" data-cover="${esc(coverFile.id)}"${cov ? ' data-painted="1"' : ''}>${cov ? `<img src="${esc(cov.full || cov.thumb)}" alt="" decoding="async" />` : ''}</span>
       <button type="button" class="sd-nav next" data-act="series-move" data-dir="1" aria-label="다음 시리즈" ${next ? '' : 'disabled'}><svg><use href="#i-chevron"/></svg></button>
     </div>
     <h2 class="sd-title">${esc(group.title)}</h2>
@@ -4164,7 +4190,7 @@ function updatePlayerUI(st) {
     const thumbKey = `${cur.id}|${cvT}`;
     if (thumb && uiLast.thumb !== thumbKey) {
       uiLast.thumb = thumbKey;
-      thumb.innerHTML = cvT ? `<img src="${cvT}" alt="" decoding="async" />` : '<svg><use href="#i-mic"/></svg>';
+      thumb.innerHTML = cvT ? `<img src="${esc(cvT)}" alt="" decoding="async" />` : '<svg><use href="#i-mic"/></svg>';
     }
     uiLast.id = cur.id;
     const dur = st.duration || p.duration || shared?.data?.durations?.[cur.id] || 0;
@@ -5659,10 +5685,11 @@ function renderNowPanel(file) {
 }
 
 function openCoverView(url) {
-  if (!url) { toast('이 보이스에는 앨범 커버가 없어요'); return; }
+  const src = safeUrl(url);
+  if (!src) { toast('이 보이스에는 앨범 커버가 없어요'); return; }
   const ov = document.createElement('div');
   ov.className = 'coverview';
-  ov.innerHTML = `<img src="${url}" alt="앨범 커버" /><button type="button" class="cv-x" aria-label="닫기"><svg><use href="#i-close"/></svg></button>`;
+  ov.innerHTML = `<img src="${esc(src)}" alt="앨범 커버" /><button type="button" class="cv-x" aria-label="닫기"><svg><use href="#i-close"/></svg></button>`;
   ov.addEventListener('click', () => ov.remove());
   document.body.appendChild(ov);
 }
@@ -5717,14 +5744,14 @@ function openNowPlaying() {
       <div class="np-art-wrap" id="npArtWrap">
         <button type="button" class="np-art-big" id="npArt" data-act="np-cover" aria-label="앨범 커버 크게 보기">
           ${coverOf(file).full || coverOf(file).thumb
-            ? `<img src="${coverOf(file).full || coverOf(file).thumb}" alt="" decoding="async" />`
+            ? `<img src="${esc(coverOf(file).full || coverOf(file).thumb)}" alt="" decoding="async" />`
             : `<span class="np-art-empty"><svg><use href="#i-mic"/></svg></span>`}
         </button>
       </div>
       <div class="np-meta">
         <button type="button" class="np-mini" id="npMini" data-act="np-cover" aria-label="앨범 커버 크게 보기">
           ${coverOf(file).thumb || coverOf(file).full
-            ? `<img src="${coverOf(file).thumb || coverOf(file).full}" alt="" decoding="async" />`
+            ? `<img src="${esc(coverOf(file).thumb || coverOf(file).full)}" alt="" decoding="async" />`
             : `<svg><use href="#i-mic"/></svg>`}
         </button>
         <div class="np-meta-text">
@@ -6154,13 +6181,13 @@ function updateNowSheet(st) {
     const big = $('#npArt');
     if (big) {
       big.innerHTML = bigUrl
-        ? `<img src="${bigUrl}" alt="" decoding="async" />`
+        ? `<img src="${esc(bigUrl)}" alt="" decoding="async" />`
         : '<span class="np-art-empty"><svg><use href="#i-mic"/></svg></span>';
     }
     const mini = $('#npMini');
     if (mini) {
       mini.innerHTML = smallUrl
-        ? `<img src="${smallUrl}" alt="" decoding="async" />`
+        ? `<img src="${esc(smallUrl)}" alt="" decoding="async" />`
         : '<svg><use href="#i-mic"/></svg>';
     }
   }
@@ -6688,7 +6715,7 @@ function openMoreSheet(file, { playlist = false } = {}) {
   const isCurrent = player?.current?.id === file.id;
   const body = openSheet('더보기', `
     <div class="act-head">
-      <span class="act-cov">${cover ? `<img src="${cover}" alt="" decoding="async" />` : '<svg><use href="#i-mic"/></svg>'}</span>
+      <span class="act-cov">${cover ? `<img src="${esc(cover)}" alt="" decoding="async" />` : '<svg><use href="#i-mic"/></svg>'}</span>
       <span class="act-meta">
         <div class="act-title">${esc(displayTitleOf(file))}</div>
         <div class="act-sub">${esc([file.liver, file.year, fmtBytes(file.size)].filter(Boolean).join(' · '))}</div>
