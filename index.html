@@ -4,6 +4,8 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#ffffff" />
+<!-- 보안 정책: 스크립트는 이 사이트와 구글 로그인만, 그림은 드라이브·썸네일만 허용한다 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://accounts.google.com; img-src 'self' data: blob: https://www.googleapis.com https://*.googleusercontent.com https://drive.google.com https://*.gstatic.com; media-src 'self' blob: data: https://www.googleapis.com; font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net https://fonts.googleapis.com; connect-src 'self' https://www.googleapis.com https://content.googleapis.com https://accounts.google.com; frame-src https://accounts.google.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'" />
 <title>NIJI VOICE</title>
 <meta name="description" content="NIJI VOICE — Google Drive 보이스 아카이브 전용 플레이어. 태그·타임스탬프 메모·타임싱크 자막을 한 화면에서." />
 <link rel="manifest" href="manifest.webmanifest" />
@@ -18,8 +20,8 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600;700&family=Unbounded:wght@700&display=swap" />
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" media="print" onload="this.media='all'" />
-<link rel="stylesheet" href="css/app.css?v=209" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+<link rel="stylesheet" href="css/app.css?v=210" />
 </head>
 <body>
 
@@ -191,46 +193,7 @@
 
 <audio id="audio" preload="metadata" playsinline></audio>
 
-<script>
-  /* boot guard: surfaces a module/parse failure instead of a blank page */
-  window.__errors = [];
-  window.addEventListener('error', function (e) {
-    window.__errors.push(String((e && (e.message || e.error)) || 'error'));
-  });
-  window.addEventListener('unhandledrejection', function (e) {
-    window.__errors.push('promise: ' + String((e.reason && e.reason.message) || e.reason));
-  });
-  var bootTries = 0;
-  function purgeAndReload() {
-    try {
-      if ('caches' in window) caches.keys().then(function (ks) { ks.forEach(function (k) { caches.delete(k); }); });
-    } catch (e) {}
-    var u = new URL(location.href);
-    u.searchParams.set('r', String(Date.now()));
-    location.replace(u.toString());
-  }
-  (function bootCheck() {
-    bootTries++;
-    var b = document.getElementById('bootError');
-    if (window.__appReady) { if (b) b.hidden = true; try { sessionStorage.removeItem('bootRetried'); } catch (e) {} return; }
-    if (bootTries < 5) { setTimeout(bootCheck, 4000); return; }
-    var retried = false;
-    try { retried = sessionStorage.getItem('bootRetried') === '1'; } catch (e) {}
-    if (!retried) {
-      try { sessionStorage.setItem('bootRetried', '1'); } catch (e) {}
-      purgeAndReload();
-      return;
-    }
-    if (b && b.hidden) {
-      b.hidden = false;
-      var why = (window.__errors && window.__errors[0]) || '';
-      b.innerHTML = '<span>앱을 불러오지 못했어요.' + (why ? '<br><small>' + String(why).slice(0, 120).replace(/[<>]/g, '') + '</small>' : '') + '</span>' +
-        '<button type="button" id="bootRetry">다시 시도</button>';
-      var r = document.getElementById('bootRetry');
-      if (r) r.addEventListener('click', function () { b.hidden = true; bootTries = 0; bootCheck(); purgeAndReload(); });
-    }
-  })();
-</script>
-<script type="module" src="js/app.js?v=209"></script>
+<script src="js/boot.js?v=210"></script>
+<script type="module" src="js/app.js?v=210"></script>
 </body>
 </html>
