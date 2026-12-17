@@ -29,28 +29,9 @@ export function isImage(file) {
   return mime.startsWith('image/') || /\.(png|jpe?g|webp)$/.test(name);
 }
 
-/**
- * 화면·링크에 붙여도 되는 주소만 통과시킨다 — http(s)·blob·상대경로.
- * javascript:·data: 처럼 스크립트가 될 수 있는 주소는 빈 문자열로 막는다.
- */
-export function safeUrl(raw) {
-  if (raw == null) return '';
-  const s = String(raw).trim();
-  if (!s) return '';
-  // 제어문자·역슬래시를 끼워 스킴 검사를 피하는 우회(java\tscript: 등)를 막는다
-  if (/[\u0000-\u001f\u007f\\]/.test(s)) return '';
-  const scheme = s.match(/^([a-zA-Z][a-zA-Z0-9+.\-]*):/);
-  if (scheme) {
-    const proto = scheme[1].toLowerCase();
-    return (proto === 'http' || proto === 'https' || proto === 'blob') ? s : '';
-  }
-  if (s.startsWith('//')) return 'https:' + s;   // 프로토콜 상대 주소
-  return s;                                       // 상대 경로
-}
-
 /** a Drive image's own thumbnail, big enough to fill a series tile */
 export function coverUrlOf(file) {
-  const link = safeUrl(file && file.thumbnailLink);
+  const link = file && file.thumbnailLink;
   if (!link) return null;
   return link.replace(/=s\d+(-c)?$/, '=s640');
 }

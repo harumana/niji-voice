@@ -1,11 +1,9 @@
 /* NIJI VOICE service worker — app shell offline, network-first updates */
-const VERSION = '210';
-const CACHE = `niji-voice-v${VERSION}`;
+const CACHE = 'niji-voice-v209';
 const SHELL = [
   './',
   './index.html',
   './css/app.css',
-  './js/boot.js',
   './js/app.js',
   './js/drive.js',
   './js/id3.js',
