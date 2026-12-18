@@ -35,11 +35,13 @@
     { id: 'N_MANA_WIN', name: '2026_ウィンターデート2026ボイス', parentId: 'F_MANA' },
   ];
 
+  // modifiedTime은 새로고침해도 같아야 재생 캐시(playCache)가 유효한 파일로 인식한다 — 고정값으로 둔다
+  const OLD_MOD = '2026-11-28T07:00:00.000Z';
   const oldFiles = [
-    { id: 'O1', name: '甲斐田晴_ウィンターデート2025ボイス.mp3', parentId: 'F_HARU_25' },
-    { id: 'O2', name: 'EX_甲斐田晴_ウィンターデート2025ボイス.mp3', parentId: 'F_HARU_25' },
-    { id: 'O3', name: '緋八マナ_ウィンターデート2025ボイス.mp3', parentId: 'F_MANA_25' },
-    { id: 'O4', name: 'EX_緋八マナ_ウィンターデート2025ボイス.mp3', parentId: 'F_MANA_25' },
+    { id: 'O1', name: '甲斐田晴_ウィンターデート2025ボイス.mp3', parentId: 'F_HARU_25', modified: OLD_MOD },
+    { id: 'O2', name: 'EX_甲斐田晴_ウィンターデート2025ボイス.mp3', parentId: 'F_HARU_25', modified: OLD_MOD },
+    { id: 'O3', name: '緋八マナ_ウィンターデート2025ボイス.mp3', parentId: 'F_MANA_25', modified: OLD_MOD },
+    { id: 'O4', name: 'EX_緋八マナ_ウィンターデート2025ボイス.mp3', parentId: 'F_MANA_25', modified: OLD_MOD },
   ];
 
   const NEW_FILES = [
@@ -70,11 +72,16 @@
 
   function mkFile(spec) {
     if (spec.parents) return spec;   // 이미 변환된 항목
+    let size = '1234567';
+    const custom = window.__mockMedia && window.__mockMedia[spec.id];
+    if (custom && custom.b64) {
+      try { size = String(atob(custom.b64).length); } catch {}
+    }
     return {
       id: spec.id,
       name: spec.name,
       mimeType: A,
-      size: '1234567',
+      size,
       createdTime: spec.created || iso(20 * 864e5),
       modifiedTime: spec.modified || spec.created || iso(20 * 864e5),
       parents: [spec.parentId],
@@ -238,6 +245,14 @@
         if (String(meta.mimeType || '').startsWith('image/')) {
           return new Response(pngBlob(), { headers: { 'Content-Type': 'image/png' } });
         }
+        // 테스트가 심은 재생용 음원 (window.__mockMedia[id] = { b64, delayMs }) — 실제로 재생되는 mp3
+        const custom = window.__mockMedia && window.__mockMedia[id];
+        if (custom && custom.b64) {
+          const bin = atob(custom.b64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+          return new Response(bytes, { status: 200, headers: { 'Content-Type': 'audio/mpeg', 'Content-Length': String(bytes.length) } });
+        }
         // mp3 범위 요청 — ID3 태그 없는 빈 머리
         return new Response(new Uint8Array(16), { headers: { 'Content-Type': 'audio/mpeg' } });
       }
@@ -251,6 +266,21 @@
     return json({ error: { message: 'mock: no route ' + p } }, 404);
   }
 
+  /* 재생용 음원 전체 다운로드에만 지연을 준다 (ID3 머리 읽기 Range 요청은 바로 응답) */
+  function mediaDelayOf(url, opts) {
+    if (!/alt=media/.test(url)) return 0;
+    const m = url.match(/\/drive\/v3\/files\/([^/?]+)/);
+    if (!m) return 0;
+    const id = decodeURIComponent(m[1]);
+    const custom = window.__mockMedia && window.__mockMedia[id];
+    if (!custom || !custom.delayMs) return 0;
+    try {
+      const h = new Headers((opts && opts.headers) || {});
+      if (h.get('Range')) return 0;
+    } catch {}
+    return custom.delayMs;
+  }
+
   const realFetch = window.fetch.bind(window);
   window.fetch = function (input, opts) {
     const url = typeof input === 'string' ? input : (input && input.url) || '';
@@ -258,6 +288,20 @@
       state.calls.push(url);
       if (window.__mockLogEvery && state.calls.length % window.__mockLogEvery === 0) {
         try { console.log('FETCH#' + state.calls.length + ' ' + url.slice(20, 150)); } catch {}
+      }
+      const delay = mediaDelayOf(url, opts);
+      if (delay > 0) {
+        const signal = opts && opts.signal;
+        return new Promise((resolve, reject) => {
+          if (signal && signal.aborted) { reject(new DOMException('The operation was aborted.', 'AbortError')); return; }
+          let timer = 0;
+          const onAbort = () => { clearTimeout(timer); reject(new DOMException('The operation was aborted.', 'AbortError')); };
+          if (signal) signal.addEventListener('abort', onAbort, { once: true });
+          timer = setTimeout(() => {
+            if (signal) signal.removeEventListener('abort', onAbort);
+            try { resolve(responseFor(url, opts)); } catch (e) { reject(e); }
+          }, delay);
+        });
       }
       if (url.startsWith('https://www.googleapis.com/upload') || url.includes('/upload/drive')) return Promise.resolve(responseFor(url, opts));
       return Promise.resolve(responseFor(url, opts));

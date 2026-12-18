@@ -33,12 +33,13 @@ export class Player {
     this._token = 0;
     this._sleepTimer = null;
 
-    this.audio.addEventListener('play', () => { if (!this.loaded) return; this.isPlaying = true; this._mediaState(); this.emit(); });
-    this.audio.addEventListener('pause', () => { if (!this.loaded) return; this.isPlaying = false; this._mediaState(); this.emit(); });
+    // 이전 트랙에서 늦게 도착한 play/pause 이벤트가 새 트랙 상태를 덮지 않도록 실제 paused 값을 따른다
+    this.audio.addEventListener('play', () => { if (!this.loaded) return; this.isPlaying = !this.audio.paused; this._mediaState(); this.emit(); });
+    this.audio.addEventListener('pause', () => { if (!this.loaded) return; this.isPlaying = !this.audio.paused; this._mediaState(); this.emit(); });
     this.audio.addEventListener('timeupdate', () => this._tick());
     this.audio.addEventListener('durationchange', () => this.emit());
     this.audio.addEventListener('ended', () => this._ended());
-    this.audio.addEventListener('loadedmetadata', () => { this._mediaMeta(); this.emit(); });
+    this.audio.addEventListener('loadedmetadata', () => { if (!this.loaded) return; this._mediaMeta(); this.emit(); });
     this.audio.addEventListener('error', () => {
       if (this.loaded && this.audio.src) this.onError(new Error('이 파일을 재생하지 못했어요.'));
     });
@@ -46,13 +47,15 @@ export class Player {
   }
 
   emit() {
+    // 로딩 중에는 아직 이전 트랙이 audio 엘리먼트에 남아 있다 — 그 시간이 새 트랙 UI·이어 듣기 위치에 비치지 않게 0으로 보낸다
+    const loaded = this.loaded;
     this.onState({
       current: this.current,
       isPlaying: this.isPlaying,
       loading: this.loading,
       loadingProgress: this.loadingProgress,
-      currentTime: this.audio.currentTime || 0,
-      duration: Number.isFinite(this.audio.duration) ? this.audio.duration : 0,
+      currentTime: loaded ? (this.audio.currentTime || 0) : 0,
+      duration: loaded && Number.isFinite(this.audio.duration) ? this.audio.duration : 0,
       ab: { ...this.ab },
       sleep: { ...this.sleep },
       shuffle: this.shuffle,
@@ -63,6 +66,7 @@ export class Player {
   }
 
   _tick() {
+    if (!this.loaded) return;   // 새 트랙을 받는 동안 흘러나오는 이전 트랙의 timeupdate는 무시한다
     const { a, b } = this.ab;
     if (a != null && b != null && b > a) {
       if (this.audio.currentTime >= b - 0.02 || this.audio.currentTime < a - 0.4) {
@@ -115,11 +119,16 @@ export class Player {
   async load(file, { startAt = 0, autoplay = true, resume = true } = {}) {
     if (!file) return;
     const token = ++this._token;
+    // 새 파일을 받는 동안(드라이브 다운로드 등) 이전 트랙이 계속 흐르지 않게 여기서 바로 끊는다.
+    // audio 엘리먼트 자체는 그대로 둔다 — iOS에서 한 번 탭으로 풀어 둔 오디오 잠금을 유지해야 한다.
+    try { this.audio.pause(); } catch {}
+    try { this.audio.currentTime = 0; } catch {}
     this.current = file;
     this.loaded = false;
     this.loading = true;
     this.loadingProgress = null;
     this.isPlaying = false;
+    this._mediaState();
     this.emit();
 
     let resolved;
@@ -130,27 +139,36 @@ export class Player {
         this.emit();
       });
     } catch (e) {
-      if (token !== this._token) return;
+      if (token !== this._token) return;   // 그사이 다른 곡을 골랐다 — 앞 요청의 실패(취소 포함)는 조용히 버린다
       this.loading = false;
       this.loadingProgress = null;
+      this.isPlaying = false;
       this.emit();
-      this.onError(e);
+      if (e?.name !== 'AbortError') this.onError(e);
       return;
     }
-    if (token !== this._token) return;
-
-    if (this._objectUrl && this._objectUrl !== resolved.url) {
-      try { URL.revokeObjectURL(this._objectUrl); } catch {}
+    if (token !== this._token) {
+      // 그사이 다른 곡이 이겼다 — 이 요청이 만든 재생 주소는 버린다
+      try { if (resolved?.url && resolved.url !== this._objectUrl) URL.revokeObjectURL(resolved.url); } catch {}
+      return;
     }
+
+    const prevUrl = this._objectUrl;
     this._objectUrl = resolved.url;
-    this.audio.src = resolved.url;
-    this.loaded = true;
-    this.audio.currentTime = 0;
-    try { this.audio.playbackRate = this.rate || 1; } catch {}
     this._parsed = resolved.parsed || null;
     this.ab = { a: null, b: null };
     this.loading = false;
     this.loadingProgress = null;
+
+    // 같은 audio 엘리먼트를 일시정지 상태로 둔 채 새 주소만 바꿔 끼운다
+    try { this.audio.pause(); } catch {}
+    this.audio.src = resolved.url;
+    try { this.audio.currentTime = 0; } catch {}
+    if (prevUrl && prevUrl !== resolved.url) {
+      try { URL.revokeObjectURL(prevUrl); } catch {}
+    }
+    try { this.audio.playbackRate = this.rate || 1; } catch {}
+    this.loaded = true;
     this._mediaMeta();
 
     // 시작 지점 — 명시한 자리(타임스탬프 이동)가 있으면 그곳, 없으면 저장해 둔 이어 듣기 자리
@@ -158,6 +176,7 @@ export class Player {
     if (!from && resume) from = this._resumeAt(file);
     if (from > 0) {
       const seek = () => {
+        if (token !== this._token || !this.loaded) return;   // 앞 트랙을 위한 콜백이면 무시
         try { this.audio.currentTime = from; } catch {}
         this.emit();
       };
@@ -168,7 +187,9 @@ export class Player {
       try {
         await this.audio.play();
       } catch (e) {
+        if (token !== this._token) return;   // pause()로 끊긴 AbortError 등은 조용히 넘긴다
         this.isPlaying = false;
+        this._mediaState();
         if (e?.name === 'NotAllowedError') {
           this.onError(new Error('재생 버튼을 한 번 더 눌러 주세요.'));
         } else if (e?.name !== 'AbortError') {
@@ -176,6 +197,8 @@ export class Player {
         }
       }
     }
+    if (token !== this._token) return;
+    this.isPlaying = !this.audio.paused;
     this.emit();
   }
 
@@ -192,6 +215,7 @@ export class Player {
 
   toggle() {
     if (!this.current) return false;
+    if (!this.loaded) return true;   // 새 트랙을 받는 중 — 이전 트랙의 소스를 되살려 재생하지 않는다
     if (this.audio.paused) {
       this.audio.play().catch((e) => this.onError(e));
     } else {
@@ -216,7 +240,7 @@ export class Player {
   }
 
   seek(seconds) {
-    if (!this.current) return;
+    if (!this.current || !this.loaded) return;
     const d = Number.isFinite(this.audio.duration) ? this.audio.duration : Infinity;
     this.audio.currentTime = Math.max(0, Math.min(seconds, d - 0.05));
     this.emit();
@@ -249,7 +273,7 @@ export class Player {
   }
 
   _ended() {
-    if (!this.loaded) return;
+    if (!this.loaded || !this.audio.ended) return;
     const done = this.current;
     if (this.repeat === 'one') {
       try { this.onTrackEnd(done); } catch {}

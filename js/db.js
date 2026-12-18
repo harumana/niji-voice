@@ -4,7 +4,7 @@
  */
 
 const DB_NAME = 'niji-voice';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 let dbPromise = null;
 
 function open() {
@@ -17,6 +17,8 @@ function open() {
       if (!db.objectStoreNames.contains('audio')) db.createObjectStore('audio');
       if (!db.objectStoreNames.contains('parsed')) db.createObjectStore('parsed');
       if (!db.objectStoreNames.contains('covers')) db.createObjectStore('covers');
+      // 재생 자동 캐시 — 오프라인 보관함(audio)과 구분한다 (용량·삭제 UI에 섞이지 않게)
+      if (!db.objectStoreNames.contains('playCache')) db.createObjectStore('playCache');
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);

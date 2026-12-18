@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 211;
+const APP_BUILD = 212;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -3929,6 +3929,65 @@ async function invalidateParsed(ids) {
 let activeResolveAbort = null;
 let activeProgressToast = null;
 
+/* ── 재생 자동 캐시 (playCache) ──
+   한 번 재생해서 받은 음원은 새로고침 뒤에도 다시 받지 않고 바로 재생한다.
+   사용자가 직접 저장하는 오프라인 보관함('audio')과는 다른 저장소이고, 개수 제한은 없다.
+   저장 공간(QuotaExceededError)이 모자랄 때만 오래된 재생 캐시부터 비운다. */
+const PLAY_CACHE_STORE = 'playCache';
+
+function playCacheMatches(rec, file) {
+  if (!rec?.blob || !rec.blob.size) return false;
+  if (rec.modifiedTime && file.modifiedTime && rec.modifiedTime !== file.modifiedTime) return false;
+  if (file.size != null && String(file.size) !== '') {
+    const want = Number(file.size);
+    if (Number.isFinite(want) && want > 0 && rec.blob.size !== want) return false;
+  }
+  return true;
+}
+
+async function getPlayCache(file) {
+  let rec = null;
+  try { rec = await db.get(PLAY_CACHE_STORE, file.id); } catch { return null; }
+  if (!rec) return null;
+  if (!playCacheMatches(rec, file)) {
+    // 파일이 바뀌었거나 깨진 항목 — 다음에 다시 받도록 버린다
+    try { await db.del(PLAY_CACHE_STORE, file.id); } catch {}
+    return null;
+  }
+  return rec;
+}
+
+/** 가장 오래 전에 받은 재생 캐시부터 몇 개 비운다 (오프라인 보관함은 건드리지 않는다) */
+async function evictOldPlayCache(protectId = '') {
+  let rows = [];
+  try { rows = await db.all(PLAY_CACHE_STORE); } catch { return 0; }
+  const list = (rows || []).filter((r) => r && r.id && r.id !== protectId)
+    .sort((a, b) => (Number(a.cachedAt) || 0) - (Number(b.cachedAt) || 0));
+  if (!list.length) return 0;
+  const take = Math.max(1, Math.ceil(list.length / 3));
+  let n = 0;
+  for (const r of list.slice(0, take)) {
+    try { await db.del(PLAY_CACHE_STORE, r.id); n += 1; } catch {}
+  }
+  return n;
+}
+
+async function putPlayCache(file, blob) {
+  if (!file?.id || !blob?.size) return false;
+  const rec = { id: file.id, blob, size: blob.size, modifiedTime: file.modifiedTime || '', cachedAt: Date.now() };
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    try {
+      await db.put(PLAY_CACHE_STORE, file.id, rec);
+      return true;
+    } catch (e) {
+      if (e?.name !== 'QuotaExceededError') return false;
+      const evicted = await evictOldPlayCache(file.id);
+      if (!evicted) return false;
+    }
+  }
+  return false;
+}
+
 async function resolveTrack(file, onProgress = null) {
   if (activeResolveAbort) { try { activeResolveAbort.abort(); } catch {} activeResolveAbort = null; }
   if (activeProgressToast) { try { activeProgressToast.done(); } catch {} activeProgressToast = null; }
@@ -3936,8 +3995,10 @@ async function resolveTrack(file, onProgress = null) {
   const ac = new AbortController();
   activeResolveAbort = ac;
 
+  // 1순위: 오프라인 보관함, 2순위: 재생 자동 캐시, 둘 다 없으면 드라이브에서 받는다
   const saved = await db.get('audio', file.id).catch(() => null);
-  const parsed = await loadParsed(file, { network: !saved }).catch(() => null);
+  const cached = saved?.blob ? null : await getPlayCache(file);
+  const parsed = await loadParsed(file, { network: !saved && !cached }).catch(() => null);
   if (ac.signal.aborted) {
     const err = new Error('취소됨'); err.name = 'AbortError'; throw err;
   }
@@ -3947,12 +4008,19 @@ async function resolveTrack(file, onProgress = null) {
     return { url: URL.createObjectURL(saved.blob), parsed: parsed || {} };
   }
 
+  if (cached?.blob) {
+    if (activeResolveAbort === ac) activeResolveAbort = null;
+    return { url: URL.createObjectURL(cached.blob), parsed: parsed || {} };
+  }
+
   try {
     const buf = await drive.download(file.id, {
       signal: ac.signal,
       onProgress: onProgress ? ({ received, total }) => onProgress(total ? Math.min(100, Math.round((received / total) * 100)) : null) : undefined,
     });
     const blob = new Blob([buf], { type: 'audio/mpeg' });
+    // 다음 재생·새로고침 뒤에는 드라이브를 다시 타지 않도록 재생 캐시에 남긴다
+    await putPlayCache(file, blob).catch(() => {});
     return { url: URL.createObjectURL(blob), parsed: parsed || {} };
   } finally {
     if (activeResolveAbort === ac) activeResolveAbort = null;
@@ -3992,7 +4060,15 @@ function initPlayer() {
       storePosition(file.id, 0, 0);   // 끝까지 들었으니 다음엔 처음부터
       saveSession(true);
     },
-    onState: (st) => { trackPlayback(st); updatePlayerUI(st); saveSession(st.isPlaying !== sessionLastPlaying); sessionLastPlaying = st.isPlaying; },
+    onState: (st) => {
+      trackPlayback(st);
+      updatePlayerUI(st);
+      // 트랙이 바뀐 순간에도 세션을 바로 적어 둔다 (연달아 전환할 때 이전 곡의 위치·대기열이 남지 않게)
+      const curId = st.current?.id || null;
+      saveSession(st.isPlaying !== sessionLastPlaying || curId !== sessionLastId);
+      sessionLastPlaying = st.isPlaying;
+      sessionLastId = curId;
+    },
     onError: (e) => toast(e?.message || '재생 중 문제가 생겼어요.', { err: true }),
   });
 
@@ -4021,6 +4097,7 @@ function playFile(file, { list = null, startAt = 0 } = {}) {
 const SESSION_KEY = 'niji.session';
 let sessionSaveAt = 0;
 let sessionLastPlaying = null;
+let sessionLastId = null;
 
 const sessionFileOf = (f) => ({
   id: f.id, name: f.name || '', path: f.path || [],
@@ -4033,10 +4110,11 @@ function saveSession(force = false) {
   if (!force && now - sessionSaveAt < 2000) return;
   sessionSaveAt = now;
   const idx = player.queue.findIndex((f) => f.id === player.current.id);
+  // 아직 새 트랙을 받는 중이면 audio 엘리먼트에는 이전 곡의 시간이 남아 있다 — 그 값을 새 트랙 자리로 저장하지 않는다
   saveJSON(SESSION_KEY, {
     v: 1, at: now,
     index: idx >= 0 ? idx : 0,
-    time: player.audio?.currentTime || 0,
+    time: player.loaded ? (player.audio?.currentTime || 0) : 0,
     playing: !!player.isPlaying,
     shuffle: !!player.shuffle,
     repeat: player.repeat || 'off',
@@ -4332,8 +4410,8 @@ function refreshNowSheet() {
   updateNowSheet({
     current: player.current,
     isPlaying: player.isPlaying,
-    currentTime: player.audio.currentTime || 0,
-    duration: Number.isFinite(player.audio.duration) ? player.audio.duration : 0,
+    currentTime: player.loaded ? (player.audio.currentTime || 0) : 0,
+    duration: player.loaded && Number.isFinite(player.audio.duration) ? player.audio.duration : 0,
     ab: { ...player.ab },
     sleep: { ...player.sleep },
     shuffle: player.shuffle,
@@ -5825,13 +5903,13 @@ function openNowPlaying() {
   updateNowSheet({
     current: file,
     isPlaying: player.isPlaying,
-    currentTime: player.audio.currentTime || 0,
-    duration: Number.isFinite(player.audio.duration) ? player.audio.duration : 0,
+    currentTime: player.loaded ? (player.audio.currentTime || 0) : 0,
+    duration: player.loaded && Number.isFinite(player.audio.duration) ? player.audio.duration : 0,
     ab: { ...player.ab },
     sleep: { ...player.sleep },
     shuffle: player.shuffle,
   });
-  updateNowLyric(player.audio.currentTime || 0);
+  updateNowLyric(player.loaded ? (player.audio.currentTime || 0) : 0);
 
   const npSeek = $('#npSeek');
   if (npSeek) {
