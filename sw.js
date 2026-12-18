@@ -1,5 +1,5 @@
 /* NIJI VOICE service worker — app shell offline, network-first updates */
-const VERSION = '210';
+const VERSION = '211';
 const CACHE = `niji-voice-v${VERSION}`;
 const SHELL = [
   './',

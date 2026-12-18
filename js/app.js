@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 210;
+const APP_BUILD = 211;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -5451,17 +5451,42 @@ function renderMemoPanel(file, { focus = false, keepText = true } = {}) {
 }
 
 /** 자막·메모 시트를 끌어내려 접으면 위의 커버가 그만큼 커진다 */
+/** np 안에서 패널·커버 자리를 뺀 나머지(제목·시크바·컨트롤·칩·손잡이·여백)가 차지한 높이 */
+function npFixedHeight(npEl, panel, wrap) {
+  let used = 0;
+  const csNp = getComputedStyle(npEl);
+  used += (parseFloat(csNp.paddingTop) || 0) + (parseFloat(csNp.paddingBottom) || 0);
+  for (const el of npEl.children) {
+    if (el === panel || el === wrap || el.hidden || !el.offsetHeight) continue;
+    const cs = getComputedStyle(el);
+    used += el.offsetHeight + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
+  }
+  const csPanel = getComputedStyle(panel);
+  used += (parseFloat(csPanel.marginTop) || 0) + (parseFloat(csPanel.marginBottom) || 0);
+  return used;
+}
+
 /**
  * 자막·메모를 위로 끌어올려 큰 커버 자리가 사라질 만큼 좁아지면,
  * 커버를 없애지 않고 제목 정보 왼쪽의 작은 커버로 옮긴다.
+ * 켜는 기준(64px)보다 끄는 기준(96px)을 높게 두어 경계에서 깜빡이지 않게 한다.
+ * 미니 커버일 때도 큰 커버 자리는 빈 자리로 남아 있어, 두 상태 모두 '남은 커버 자리 높이'로 판단한다.
+ * (커버 자리 높이는 높이 전환 애니메이션에 흔들리지 않게 패널의 목표 높이로 계산한다.)
+ * 클래스가 바뀌었으면 true를 돌려준다.
  */
-function syncMiniCover(npEl) {
+function syncMiniCover(npEl, panelH) {
   const wrap = npEl?.querySelector('#npArtWrap');
-  if (!wrap) return;
+  const panel = npEl?.querySelector('#npPanel');
+  if (!wrap || !panel) return false;
+  const MINI_ON = 64;   // 큰 커버 자리가 이보다 좁아지면 미니 커버로
+  const MINI_OFF = 96;  // 미니 상태에서는 빈 커버 자리가 이만큼 돌아와야 큰 커버로
   const wasMini = npEl.classList.contains('is-mini');
-  if (wasMini) npEl.classList.remove('is-mini');
-  const h = wrap.getBoundingClientRect().height;
-  if (h < 64) npEl.classList.add('is-mini');
+  const h = Number.isFinite(panelH) ? panelH : (parseFloat(panel.style.height) || panel.getBoundingClientRect().height);
+  const wrapH = npEl.clientHeight - npFixedHeight(npEl, panel, wrap) - h;
+  const wantMini = wasMini ? wrapH < MINI_OFF : wrapH < MINI_ON;
+  if (wantMini === wasMini) return false;
+  npEl.classList.toggle('is-mini', wantMini);
+  return true;
 }
 
 let panelResizeHandler = null;
@@ -5474,37 +5499,32 @@ function bindPanelDrag(body) {
 
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const minH = 132; // 자막 편집 줄 + 자막 목록 + 메모 입력 바가 함께 보이는 높이
-  // 커버가 이만큼보다 작아지지는 않는다 (자막을 아무리 올려도)
-  const artMin = () => Math.round(clamp(npEl.clientHeight * 0.3, 120, 200));
-  // 제목·시크·컨트롤·칩·손잡이가 실제로 차지한 높이를 빼고 남는 만큼이 패널 최대 높이
-  const usedH = () => {
-    let used = 0;
-    for (const el of npEl.children) {
-      if (el === panel || el === wrap || el.hidden || !el.offsetHeight) continue;
-      const cs = getComputedStyle(el);
-      used += el.offsetHeight + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
-    }
-    return used;
+  // 자막 패널 최대 높이 — 손잡이를 끝까지 올리면 커버 자리가 0이 되고 제목·시크바·컨트롤 바로 아래부터 화면 끝까지 채운다
+  const maxH = () => Math.max(minH, npEl.clientHeight - npFixedHeight(npEl, panel, wrap));
+  // 저장값이 없을 때는 예전처럼 큰 커버가 3할(120~200px) 남는 높이에서 시작한다
+  const defaultH = () => Math.max(minH, maxH() - Math.round(clamp(npEl.clientHeight * 0.3, 120, 200)));
+  // 높이를 적용하고, 커버 자리가 기준보다 좁아지면 미니 커버로 바꾼 뒤 새 레이아웃에 맞춰 다시 맞춘다
+  // 실제로 적용된 높이를 돌려준다
+  const setPanelH = (h) => {
+    const target = clamp(h, minH, maxH());
+    panel.style.height = `${target}px`;
+    if (!syncMiniCover(npEl, target)) return target;
+    const fitted = clamp(h, minH, maxH());
+    panel.style.height = `${fitted}px`;
+    return fitted;
   };
-  const maxH = () => Math.max(minH, npEl.clientHeight - usedH() - artMin());
   const applySaved = () => {
     const saved = Number(personal.panelH);
-    panel.style.height = `${saved > 0 ? clamp(saved, minH, maxH()) : maxH()}px`;
+    setPanelH(saved > 0 ? saved : defaultH());
   };
   applySaved();
   // 폰트·커버가 늦게 자리 잡아 높이가 달라지면 한 번 더 맞춘다
   requestAnimationFrame(applySaved);
   setTimeout(applySaved, 260);
 
-  let miniRaf = 0;
-  const queueMiniSync = () => {
-    if (miniRaf) return;
-    miniRaf = requestAnimationFrame(() => { miniRaf = 0; syncMiniCover(npEl); });
-  };
-  queueMiniSync();
   // 재생 화면을 열 때마다 resize 핸들러가 쌓이지 않게 이전 것을 먼저 뗀다
   if (panelResizeHandler) window.removeEventListener('resize', panelResizeHandler);
-  panelResizeHandler = () => { queueMiniSync(); applySaved(); };
+  panelResizeHandler = applySaved;
   window.addEventListener('resize', panelResizeHandler);
 
   let startY = 0;
@@ -5522,8 +5542,7 @@ function bindPanelDrag(body) {
   });
   drag.addEventListener('pointermove', (e) => {
     if (!dragging) return;
-    panel.style.height = `${clamp(startH - (e.clientY - startY), minH, maxH())}px`;
-    queueMiniSync();
+    setPanelH(startH - (e.clientY - startY));
   });
   const end = () => {
     if (!dragging) return;
@@ -5532,8 +5551,7 @@ function bindPanelDrag(body) {
     panel.classList.remove('is-live-drag');
     personal.panelH = Math.round(panel.getBoundingClientRect().height);
     savePersonal();
-    panel.style.height = `${clamp(personal.panelH, minH, maxH())}px`;
-    queueMiniSync();
+    setPanelH(personal.panelH);
   };
   drag.addEventListener('pointerup', end);
   drag.addEventListener('pointercancel', end);
@@ -5541,11 +5559,10 @@ function bindPanelDrag(body) {
   // 두 번 두드리면 펼침/접힘
   drag.addEventListener('dblclick', () => {
     const full = maxH();
-    const now = panel.getBoundingClientRect().height;
+    const now = parseFloat(panel.style.height) || panel.getBoundingClientRect().height;
     personal.panelH = now > full * 0.6 ? minH : full;
+    personal.panelH = Math.round(setPanelH(personal.panelH));
     savePersonal();
-    panel.style.height = `${clamp(personal.panelH, minH, full)}px`;
-    queueMiniSync();
   });
 }
 
