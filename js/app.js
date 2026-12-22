@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 212;
+const APP_BUILD = 213;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -348,7 +348,7 @@ function notifySaveFailure(error) {
   try { console.warn('save failed', error); } catch {}
 }
 
-const TREE_CACHE_V = 5;
+const TREE_CACHE_V = 6;
 
 /* ── offline-first cache (instant start) ── */
 const treeCacheKey = (rootId) => `niji.tree.${rootId || 'default'}`;
@@ -362,7 +362,8 @@ function saveTreeCache(tree) {
       v: TREE_CACHE_V,
       root: tree.root,
       folders: tree.folders.map((f) => ({ id: f.id, name: f.name, parentId: f.parentId, driveId: f.driveId || null })),
-      files: tree.files.map((f) => ({
+      // 개인 하트곡은 목록 캐시에 넣지 않는다 (personal 표시가 빠져 다음 실행에 중복으로 되살아나므로)
+      files: tree.files.filter((f) => !f.personal).map((f) => ({
         id: f.id, name: f.name, size: f.size || 0,
         createdTime: f.createdTime, modifiedTime: f.modifiedTime,
         parentId: f.parentId, driveId: f.driveId || null,
@@ -695,10 +696,12 @@ function heartFileOf(item, folderId) {
 /** 개인 하트곡만 목록에서 걷어내고, 받아 둔 하트곡을 뒤에 붙인다 */
 function applyHeartSongs(folderId, items, at = 0) {
   const files = (items || []).filter((f) => f && f.id).map((f) => heartFileOf(f, folderId));
+  const heartIds = new Set(files.map((f) => f.id));
   heartCache.folderId = folderId || '';
   heartCache.at = Number(at) || 0;
   heartCache.files = files;
-  state.files = state.files.filter((f) => !f.personal);
+  // personal 표시를 잃은 채 캐시에 남아 버린 예전 중복본까지 같은 id로 함께 걷어낸다
+  state.files = state.files.filter((f) => !f.personal && !heartIds.has(f.id));
   if (files.length) state.files = [...state.files, ...files];
   state.heart = { folderId: heartCache.folderId, at: heartCache.at, count: files.length };
   if (!files.length && state.scope === 'heart') state.scope = 'voice';
@@ -850,7 +853,7 @@ async function loadLive({ interactive = false, silent = false } = {}) {
     }
 
     const started = await beginFullScan();
-    const prevFiles = new Map(state.files.filter((f) => !f.offline).map((f) => [f.id, f]));
+    const prevFiles = new Map(state.files.filter((f) => !f.offline && !f.personal).map((f) => [f.id, f]));
     let tree = await drive.tree(settings.rootId, {
       skipFolder: skipFolderFilter,
       onProgress: silent ? undefined : ({ done }) => { setConnText(`불러오는 중… (${done}개 폴더)`); },
@@ -1109,7 +1112,7 @@ let lastSyncInfo = { at: 0, mode: '', added: 0, updated: 0, removed: 0, invalida
  */
 async function applyTreeChanges(changes, { rootId }) {
   const folderMap = new Map(state.folders.map((f) => [f.id, f]));
-  const fileMap = new Map(state.files.filter((f) => !f.offline).map((f) => [f.id, f]));
+  const fileMap = new Map(state.files.filter((f) => !f.offline && !f.personal).map((f) => [f.id, f]));
   const changedAudio = new Set();
   const touchedFolders = new Set();
   const folderImage = new Map();
@@ -1312,7 +1315,7 @@ async function applyTreeChanges(changes, { rootId }) {
 async function syncIncrementally() {
   const saved = loadChangeState();
   if (!saved?.token) return { ok: false, reason: 'no-token' };
-  if (!state.folders.length && !state.files.some((f) => !f.offline)) return { ok: false, reason: 'no-tree' };
+  if (!state.folders.length && !state.files.some((f) => !f.offline && !f.personal)) return { ok: false, reason: 'no-tree' };
   let driveId = saved.driveId || '';
   if (!driveId) {
     try { driveId = await resolveDriveId(settings.rootId); } catch {}
@@ -1355,7 +1358,7 @@ async function loadTree({ onProgress } = {}) {
   if (inc.ok) return { mode: 'changes', ...inc };
 
   const started = await beginFullScan();
-  const prev = new Map(state.files.filter((f) => !f.offline).map((f) => [f.id, f]));
+  const prev = new Map(state.files.filter((f) => !f.offline && !f.personal).map((f) => [f.id, f]));
   const prevFolders = new Map(state.folders.map((f) => [f.id, f]));
   const tree = await drive.tree(settings.rootId, { skipFolder: skipFolderFilter, onProgress });
   // 목록을 못 읽은 폴더는 '비었다'가 아니라 '모른다' — 알고 있던 항목을 그대로 살려 둔다
@@ -7150,7 +7153,7 @@ async function pullMissingFromIndex() {
     const idx = JSON.parse(await drive.getText(found.id));
     if (!Array.isArray(idx?.items)) return 0;
     const folderMap = new Map(state.folders.map((f) => [f.id, f]));
-    const fileMap = new Map(state.files.filter((f) => !f.offline).map((f) => [f.id, f]));
+    const fileMap = new Map(state.files.filter((f) => !f.offline && !f.personal).map((f) => [f.id, f]));
     const missing = idx.items.filter((it) => it?.fileId && !fileMap.has(it.fileId));
     if (!missing.length || missing.length > 200) return 0;
     let added = 0;
@@ -7223,7 +7226,7 @@ async function pullRecentFromDrive({ since = 0 } = {}) {
   if (items.length > 600) return { added: 0, folders: 0, total: items.length, full: true };
 
   const folderMap = new Map(state.folders.map((f) => [f.id, f]));
-  const fileMap = new Map(state.files.filter((f) => !f.offline).map((f) => [f.id, f]));
+  const fileMap = new Map(state.files.filter((f) => !f.offline && !f.personal).map((f) => [f.id, f]));
   const knownFolders = new Set(folderMap.keys());
   const touched = new Set();
   const covers = new Map();

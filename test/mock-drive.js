@@ -329,7 +329,7 @@
   /* ── 초기 상태 심기 (app.js 모듈이 실행되기 전) ── */
   const cachedTree = {
     savedAt: NOW - 6 * 3600e3,
-    v: 5,
+    v: 6,
     root: { id: ROOT, name: 'NIJI VOICE', parentId: null, driveId: DRIVE },
     folders: folders.filter((f) => f.id !== ROOT).map((f) => ({ id: f.id, name: f.name, parentId: f.parentId, driveId: DRIVE })),
     files: state.files.map((f) => ({
