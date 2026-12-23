@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 
 const src = await readFile(new URL('../js/drive.js', import.meta.url), 'utf8');
 const mod = await import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'));
-const { safeUrl, coverUrlOf } = mod;
+const { safeUrl, safeImgUrl, coverUrlOf } = mod;
 
 const results = [];
 const test = (name, fn) => {
@@ -51,6 +51,16 @@ test('빈 값·공백은 빈 문자열', () => {
   assert.equal(safeUrl('   '), '');
   assert.equal(safeUrl(null), '');
   assert.equal(safeUrl(undefined), '');
+});
+
+test('safeImgUrl 은 data:image 썸네일만 허용하고 나머지 data:는 막는다', () => {
+  assert.equal(safeImgUrl('data:image/jpeg;base64,/9j/4AAQ'), 'data:image/jpeg;base64,/9j/4AAQ');
+  assert.equal(safeImgUrl('data:image/png;base64,AAAA'), 'data:image/png;base64,AAAA');
+  assert.equal(safeImgUrl('data:image/svg+xml;base64,PHN2Zz4='), '');
+  assert.equal(safeImgUrl('data:text/html,<script>alert(1)</script>'), '');
+  assert.equal(safeImgUrl('https://lh3.googleusercontent.com/a=s640'), 'https://lh3.googleusercontent.com/a=s640');
+  assert.equal(safeImgUrl('blob:https://harumana.github.io/1234'), 'blob:https://harumana.github.io/1234');
+  assert.equal(safeImgUrl('javascript:alert(1)'), '');
 });
 
 test('coverUrlOf 는 썸네일 크기를 640으로 올리고 위험한 주소는 버린다', () => {

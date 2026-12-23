@@ -48,6 +48,19 @@ export function safeUrl(raw) {
   return s;                                       // 상대 경로
 }
 
+/**
+ * <img src>에 넣어도 되는 이미지 주소 — safeUrl에 더해 MP3·ID3에서 뽑아 둔 data:image/... 썸네일을 허용한다.
+ * (v210에서 data:를 통째로 막으면서 data: 썸네일이 있던 곡의 목록 커버가 회색 마이크로 내려갔다)
+ * 이미지 MIME + base64만 통과시키고 다른 data:(HTML·SVG·스크립트)는 계속 막는다.
+ */
+export function safeImgUrl(raw) {
+  const ok = safeUrl(raw);
+  if (ok) return ok;
+  const s = String(raw ?? '').trim();
+  if (/^data:image\/(?:png|jpe?g|webp|gif|avif);base64,[a-z0-9+/=\s]+$/i.test(s)) return s;
+  return '';
+}
+
 /** a Drive image's own thumbnail, big enough to fill a series tile */
 export function coverUrlOf(file) {
   const link = safeUrl(file && file.thumbnailLink);

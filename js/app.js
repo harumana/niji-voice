@@ -1,11 +1,11 @@
 /**
  * NIJI VOICE — app shell, views and wiring.
  */
-import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAME, FOLDER_MIME, isAudio, isImage, coverUrlOf, safeUrl } from './drive.js';
+import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAME, FOLDER_MIME, isAudio, isImage, coverUrlOf, safeUrl, safeImgUrl } from './drive.js';
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 214;
+const APP_BUILD = 215;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -255,15 +255,16 @@ function coverInfoFor(f) {
   if (!f) return null;
   const p = parsedCache.get(f.id);
   if (p?.thumb || p?.coverUrl) {
-    const thumb = safeUrl(p.thumb || p.coverUrl);
-    const full = safeUrl(p.coverUrl || p.thumb);
-    return (thumb || full) ? { thumb, full } : null;
+    // p.thumb은 MP3 안에서 뽑은 data:image 썸네일, p.coverUrl은 blob: 원본이다 — 둘 다 <img src>에 넣어도 된다
+    const thumb = safeImgUrl(p.thumb || p.coverUrl);
+    const full = safeImgUrl(p.coverUrl || p.thumb);
+    return (thumb || full) ? { thumb: thumb || full, full: full || thumb } : null;
   }
   const s = seriesCover.get(seriesKeyOf(f));
   if (s) {
-    const thumb = safeUrl(s.thumb);
-    const full = safeUrl(s.full);
-    return (thumb || full) ? { thumb, full } : null;
+    const thumb = safeImgUrl(s.thumb || s.full);
+    const full = safeImgUrl(s.full || s.thumb);
+    return (thumb || full) ? { thumb: thumb || full, full: full || thumb } : null;
   }
   return null;
 }
@@ -2156,7 +2157,9 @@ function queueCover(fileId) {
   const hasFolderCover = !!(file.folderCoverId || (file.parentId && coverMap().has(file.parentId)));
   const canAskFolder = drive.connected && !!file.parentId && !coverMiss().has(file.parentId);
   // 폴더도 못 물어보고 아는 커버도 없으면 할 수 있는 게 없다
-  if (!canAskFolder && !hasFolderCover) return;
+  // (단, 폴더 커버가 없다고 기억해 둔 폴더라도 mp3 안의 아트를 아직 안 읽었으면 한 번은 해 본다)
+  if (!canAskFolder && !hasFolderCover
+    && (!drive.connected || parsedCache.has(fileId) || cachedEmpty.has(fileId))) return;
   // mp3에 아트가 없다고 기록돼 있어도 폴더 커버는 따로 시도한다
   if (seriesPending.has(key) || coverQueue.includes(key)) return;
   coverQueue.push(key);
@@ -2263,7 +2266,7 @@ function pumpCovers() {
 function paintSeries(key) {
   const info = seriesCover.get(key);
   if (!info) return;
-  const url = safeUrl(info.thumb || info.full);
+  const url = safeImgUrl(info.thumb || info.full);
   if (!url) return;
   for (const el of $$('#listArea [data-cover]')) {
     if (el.dataset.painted === '1') continue;
@@ -2279,6 +2282,15 @@ function paintSeries(key) {
       queueCover(el.dataset.cover);
     }, { once: true });
   }
+  // 지금 재생 중인 곡의 시리즈 커버가 막 도착했으면 미니플레이어·잠금화면도 바로 바꾼다
+  if (player?.current && seriesKeyOf(player.current) === key) refreshPlayingMedia();
+}
+
+/** 지금 재생 중인 곡의 커버를 미니플레이어·잠금화면에 다시 반영한다 (커버가 늦게 도착했을 때) */
+function refreshPlayingMedia() {
+  if (!player?.current) return;
+  try { player.refreshArtwork?.(); } catch {}
+  try { player.emit(); } catch {}
 }
 
 /** 분류 폴더 이름(보이스 드라마 등)은 라이버가 아니다 */
@@ -3828,7 +3840,14 @@ function makeThumb(src, size = 280) {
   });
 }
 
-async function loadParsed(file, { network = true } = {}) {
+async function loadParsed(file, opts = {}) {
+  const p = await loadParsedCore(file, opts);
+  // 재생이 시작된 뒤에 태그를 읽은 경우 — 잠금화면 제목·커버도 늦게라도 채운다
+  if (p && file?.id && player?.current?.id === file.id) player.updateParsed?.(file.id, p);
+  return p;
+}
+
+async function loadParsedCore(file, { network = true } = {}) {
   if (!file) return null;
   if (parsedCache.has(file.id)) return parsedCache.get(file.id);
 
@@ -4016,6 +4035,11 @@ async function resolveTrack(file, onProgress = null) {
     const err = new Error('취소됨'); err.name = 'AbortError'; throw err;
   }
 
+  // 로컬(오프라인·재생 캐시)에서 바로 틀 때 태그 캐시가 없으면 화면은 그대로 두고 뒤에서 읽어 온다
+  if (!parsed && (saved?.blob || cached?.blob) && navigator.onLine !== false) {
+    loadParsed(file).catch(() => {});
+  }
+
   if (saved?.blob) {
     if (activeResolveAbort === ac) activeResolveAbort = null;
     return { url: URL.createObjectURL(saved.blob), parsed: parsed || {} };
@@ -4066,6 +4090,7 @@ function toastProgress(label) {
 function initPlayer() {
   player = new Player($('#audio'), {
     resolve: resolveTrack,
+    artworkFor: (file) => coverOf(file),
     resumeFor: (file) => resumePointOf(file),
     onTrackEnd: (file) => {
       if (!file?.id) return;
@@ -4277,11 +4302,25 @@ function updatePlayerUI(st) {
     const subText = bits.join(' · ') || cur.liver || '';
     if (sub && uiLast.sub !== subText) { uiLast.sub = subText; sub.textContent = subText; }
     const thumb = $('#pThumb');
-    const cvT = coverOf(cur).thumb || '';
+    const cover = coverOf(cur);
+    const cvT = cover.thumb || cover.full || '';
     const thumbKey = `${cur.id}|${cvT}`;
     if (thumb && uiLast.thumb !== thumbKey) {
       uiLast.thumb = thumbKey;
-      thumb.innerHTML = cvT ? `<img src="${esc(cvT)}" alt="" decoding="async" />` : '<svg><use href="#i-mic"/></svg>';
+      // 곡이 바뀌면 먼저 지우고 새 커버(또는 기본 아이콘)를 넣는다 — 이전 곡 <img>가 남지 않게
+      if (cvT) {
+        thumb.innerHTML = `<img src="${esc(cvT)}" alt="" decoding="async" />`;
+        const img = thumb.querySelector('img');
+        if (img) img.addEventListener('error', () => {
+          // 커버를 못 불러오면 빈 네모를 남기지 말고 기본 아이콘으로 내린다
+          if (uiLast.thumb === thumbKey) {
+            uiLast.thumb = `${cur.id}|!err`;
+            thumb.innerHTML = '<svg><use href="#i-mic"/></svg>';
+          }
+        }, { once: true });
+      } else {
+        thumb.innerHTML = '<svg><use href="#i-mic"/></svg>';
+      }
     }
     uiLast.id = cur.id;
     const dur = st.duration || p.duration || shared?.data?.durations?.[cur.id] || 0;

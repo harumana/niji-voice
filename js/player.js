@@ -7,9 +7,11 @@
 const SILENT_WAV = 'data:audio/wav;base64,UklGRrQBAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YZABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==';
 
 export class Player {
-  constructor(audio, { resolve, onState, onError, resumeFor, onTrackEnd } = {}) {
+  constructor(audio, { resolve, artworkFor, onState, onError, resumeFor, onTrackEnd } = {}) {
     this.audio = audio;
     this.resolve = resolve;
+    /** 지금 트랙의 커버(폴더 커버 포함)를 알려 주는 함수 — 잠금화면 아트워크에도 쓴다 */
+    this.artworkFor = artworkFor || null;
     this.onState = onState || (() => {});
     this.onError = onError || (() => {});
     /** 저장해 둔 이어 듣기 위치(초)를 알려 주는 함수 */
@@ -32,6 +34,8 @@ export class Player {
     this._unlocked = false;
     this._token = 0;
     this._sleepTimer = null;
+    this._parsed = null;
+    this._artData = new Map();   // blob: 커버 주소 -> 잠금화면용 data: URL (null = 변환 중, '' = 실패)
 
     // 이전 트랙에서 늦게 도착한 play/pause 이벤트가 새 트랙 상태를 덮지 않도록 실제 paused 값을 따른다
     this.audio.addEventListener('play', () => { if (!this.loaded) return; this.isPlaying = !this.audio.paused; this._mediaState(); this.emit(); });
@@ -128,7 +132,9 @@ export class Player {
     this.loading = true;
     this.loadingProgress = null;
     this.isPlaying = false;
-    this._mediaState();
+    this._parsed = null;
+    // 받는 동안에도 잠금화면은 새 트랙으로 바꿔 둔다 — 이전 곡 제목·커버가 남지 않게(커버는 artwork: undefined)
+    this._mediaMeta();
     this.emit();
 
     let resolved;
@@ -415,11 +421,99 @@ export class Player {
     const title = p.title || (this.current?.name || 'NIJI VOICE').replace(/\.[a-z0-9]+$/i, '');
     const artist = p.artist || p.albumArtist || 'NIJI VOICE';
     const album = p.album || '';
-    const artwork = p.coverUrl ? [{ src: p.coverUrl, sizes: '512x512', type: p.coverType || 'image/jpeg' }] : undefined;
+    const artwork = this._artworkOf(p);
     try {
+      // 커버가 없을 때는 artwork: undefined — 새 MediaMetadata로 갈아 끼워야 iOS 잠금화면에 이전 곡 커버가 남지 않는다
       navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album, artwork });
     } catch {}
     this._mediaState();
+  }
+
+  /**
+   * 잠금화면 아트워크 목록.
+   * iOS는 blob: 주소를 읽지 못해 빈 네모가 뜨거나 이전 곡 커버가 남는다 — https·data: 주소만 넘긴다.
+   * 원본 커버가 blob:이면 data: URL로 바꿔 고화질 아트워크로 올리고(최대 512px로 줄여 캐시),
+   * 바꾸는 동안에는 이미 있는 data: 썸네일을 쓴다.
+   */
+  _artworkOf(p) {
+    const ext = (this.artworkFor && this.current ? this.artworkFor(this.current) : null) || {};
+    const urls = [p.coverUrl, p.thumb, ext.full, ext.thumb].filter((u) => typeof u === 'string' && u);
+    const direct = (u) => /^(?:data:image\/|https?:\/\/)/i.test(u);
+    // 바로 쓸 수 있는 주소(https·data:)가 있으면 먼저 쓰고, blob: 원본은 data: URL로 바꿔 고화질로 올린다
+    let src = urls.find(direct) || '';
+    const blob = urls.find((u) => /^blob:/i.test(u)) || '';
+    if (blob) {
+      if (this._artData.has(blob)) {
+        const converted = this._artData.get(blob);
+        if (converted) src = converted;
+      } else {
+        this._convertArt(blob);
+      }
+    }
+    if (!src) return undefined;
+    const dataType = (/^data:(image\/[a-z0-9.+-]+)[;,]/i.exec(src) || [])[1];
+    const type = dataType || p.coverType || '';
+    // sizes는 적지 않는다 — 선언한 크기와 실제 그림이 다르면 WebKit이 잠금화면에 그리지 않을 수 있다
+    return [type ? { src, type } : { src }];
+  }
+
+  /** 지금 트랙의 아트워크 후보(MP3 태그·폴더 커버 포함)에 이 blob 주소가 쓰이고 있나 */
+  _usesArt(blobUrl) {
+    const p = this._parsed || {};
+    const ext = (this.artworkFor && this.current ? this.artworkFor(this.current) : null) || {};
+    return [p.coverUrl, p.thumb, ext.full, ext.thumb].some((u) => u === blobUrl);
+  }
+
+  /** blob: 커버를 잠금화면에 쓸 수 있는 data: URL(최대 512px JPEG)로 바꿔 둔다 */
+  _convertArt(blobUrl) {
+    this._artData.set(blobUrl, null);   // 변환 중 — 같은 커버로 _mediaMeta가 다시 불려도 한 번만 돌게
+    const fail = () => { this._rememberArt(blobUrl, ''); };
+    try {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const w0 = img.naturalWidth || 0;
+          const h0 = img.naturalHeight || 0;
+          if (!w0 || !h0) { fail(); return; }
+          const scale = Math.min(1, 512 / Math.max(w0, h0));
+          const c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(w0 * scale));
+          c.height = Math.max(1, Math.round(h0 * scale));
+          const ctx = c.getContext('2d');
+          if (!ctx) { fail(); return; }
+          ctx.drawImage(img, 0, 0, c.width, c.height);
+          const data = c.toDataURL('image/jpeg', 0.88);
+          if (!/^data:image\/jpeg[;,]/i.test(data)) { fail(); return; }
+          this._rememberArt(blobUrl, data);
+          // 변환이 끝나기 전에 다음 곡으로 넘어갔으면 건드리지 않는다
+          if (this._usesArt(blobUrl)) this._mediaMeta();
+        } catch { fail(); }
+      };
+      img.onerror = fail;
+      img.src = blobUrl;
+    } catch { fail(); }
+  }
+
+  _rememberArt(blobUrl, dataUrl) {
+    if (this._artData.size >= 8 && !this._artData.has(blobUrl)) {
+      const oldest = this._artData.keys().next().value;
+      if (oldest !== undefined) this._artData.delete(oldest);
+    }
+    this._artData.set(blobUrl, dataUrl);
+  }
+
+  /** 태그·커버가 재생 시작 뒤에 도착했을 때 잠금화면 메타데이터를 다시 채운다 */
+  updateParsed(fileId, parsed) {
+    if (!fileId || !parsed || !this.loaded || this.current?.id !== fileId) return;
+    if (this._parsed === parsed) return;
+    this._parsed = parsed;
+    this._mediaMeta();
+    this.emit();   // 미니플레이어 커버·제목도 바로 다시 그린다
+  }
+
+  /** 폴더 커버처럼 나중에 도착한 커버로 잠금화면 아트워크를 다시 건다 */
+  refreshArtwork() {
+    this._mediaMeta();
   }
 
   _mediaState() {
