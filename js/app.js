@@ -5,7 +5,7 @@ import { Drive, SharedMeta, PrivateNotes, NeedsAuth, META_NAME, PRIVATE_META_NAM
 
 /** 화면 아래에 표시하는 빌드 번호 — 배포할 때마다 올린다 */
 const APP_VERSION = 'v1.2';
-const APP_BUILD = 213;
+const APP_BUILD = 214;
 import { parseId3 } from './id3.js';
 import { Player, fmtTime } from './player.js';
 import * as db from './db.js';
@@ -3519,21 +3519,31 @@ function noteSourceLabel(file, fileId) {
   return liver || theme || fileTitle(f);
 }
 
+/** 메모 카드 헤더 — 라이버 짧은 이름 + 보이스 이름(시리즈·EX) */
+function noteHeadOf(file, fileId) {
+  const f = file || fileById(fileId);
+  if (!f) return { liver: noteSourceLabel(file, fileId), voice: '' };
+  const liver = (f.liver || '기타').replace(/\s*\([^)]*\)\s*$/, '').trim() || '기타';
+  const voice = displayTitleOf(f, { short: true });
+  return { liver, voice: voice && voice !== liver ? voice : '' };
+}
+
 function memoCardHTML(n) {
   const mine = isMineItem(n);
   const replies = Array.isArray(n.replies) ? n.replies : [];
-  const src = noteSourceLabel(n.file, n.fileId);
+  const head = noteHeadOf(n.file, n.fileId);
   const quote = (n.quote || '').trim() || noteQuoteAt(n.fileId, n.t);
-  const quoteHTML = quote
-    ? `<div class="memo-quote">“${esc(quote)}”</div>`
-    : `<div class="memo-quote is-fallback">${esc(fileTrackLabel(n.file, n.fileId))}</div>`;
+  const quoteHTML = quote ? `<div class="memo-quote">${esc(quote)}</div>` : '';
   const shortDate = fmtDate(n.createdAt).replace(/^\d{4}\.\s*/, '').replace(/\s+\d{2}:\d{2}$/, '');
   return `<div class="memo-card ${isNewNote(n) ? 'is-new' : ''} ${n.isPrivate ? 'is-private' : ''}" data-note-card="${esc(n.id)}">
     <button type="button" class="memo-file" data-act="memo-jump" data-id="${esc(n.fileId)}" data-note-id="${esc(n.id)}" data-t="${n.t ?? ''}">
-      <div class="memo-src">${esc(src)}</div>
-      <div class="memo-top-pills">
-        <span class="mf-time">${n.t != null ? fmtTime(n.t) : '전체'}</span>
-        ${isNewNote(n) ? '<span class="newbadge">NEW</span>' : ''}
+      <div class="memo-head">
+        <span class="memo-liver">${esc(head.liver)}</span>
+        ${head.voice ? `<span class="memo-voice">${esc(head.voice)}</span>` : ''}
+        <span class="memo-top-pills">
+          <span class="mf-time">${n.t != null ? fmtTime(n.t) : '전체'}</span>
+          ${isNewNote(n) ? '<span class="newbadge">NEW</span>' : ''}
+        </span>
       </div>
       ${quoteHTML}
     </button>
